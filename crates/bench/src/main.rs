@@ -79,6 +79,12 @@ enum Command {
         /// Directory for file storage.
         #[arg(long, default_value = "target/bench-storage")]
         dir: PathBuf,
+        /// Force the linear position map at every size (default: recursive above 4096 records).
+        #[arg(long)]
+        linear_position_map: bool,
+        /// Only these stores (default: all).
+        #[arg(long, value_delimiter = ',')]
+        stores: Vec<String>,
         /// Output JSON file.
         #[arg(long)]
         out: PathBuf,
@@ -94,6 +100,7 @@ enum Backend {
 #[derive(Serialize)]
 struct LatencyResult {
     store: StoreKind,
+    position_map: &'static str,
     num_blocks: u64,
     block_size: usize,
     accesses: u64,
@@ -111,9 +118,13 @@ fn per_access(total: Duration, accesses: u64) -> f64 {
 fn build_oram<E: Eviction + 'static, S: Storage + 'static>(
     num_blocks: u64,
     block_size: usize,
+    linear_position_map: bool,
     make: impl FnOnce(u64, usize) -> std::io::Result<S>,
 ) -> Result<Box<dyn RecordStore>, String> {
-    let config = OramConfig::new(E::params(num_blocks, block_size)).context("config")?;
+    let mut config = OramConfig::new(E::params(num_blocks, block_size)).context("config")?;
+    if linear_position_map {
+        config = config.with_linear_position_map();
+    }
     Ok(Box::new(
         Oram::<E, S>::seeded(config, make, 7).context("building the ORAM")?,
     ))
@@ -123,6 +134,7 @@ fn build<S: Storage + 'static>(
     kind: StoreKind,
     num_blocks: u64,
     block_size: usize,
+    linear_position_map: bool,
     make: impl FnOnce(u64, usize) -> std::io::Result<S>,
 ) -> Result<Box<dyn RecordStore>, String> {
     match kind {
@@ -137,14 +149,19 @@ fn build<S: Storage + 'static>(
                     .context("building the baseline")?,
             ))
         }
-        StoreKind::PathOram => build_oram::<PathEviction, S>(num_blocks, block_size, make),
-        StoreKind::CircuitOram => build_oram::<CircuitEviction, S>(num_blocks, block_size, make),
+        StoreKind::PathOram => {
+            build_oram::<PathEviction, S>(num_blocks, block_size, linear_position_map, make)
+        }
+        StoreKind::CircuitOram => {
+            build_oram::<CircuitEviction, S>(num_blocks, block_size, linear_position_map, make)
+        }
     }
 }
 
 fn time_store(
     mut store: Box<dyn RecordStore>,
     kind: StoreKind,
+    position_map: &'static str,
     block_size: usize,
     accesses: u64,
 ) -> Result<LatencyResult, String> {
@@ -172,6 +189,7 @@ fn time_store(
         (after.bytes_read - before.bytes_read) + (after.bytes_written - before.bytes_written);
     Ok(LatencyResult {
         store: kind,
+        position_map,
         num_blocks,
         block_size,
         accesses,
@@ -219,6 +237,8 @@ fn run(cli: Cli) -> Result<(), String> {
             accesses,
             storage,
             dir,
+            linear_position_map,
+            stores,
             out,
         } => {
             std::fs::create_dir_all(&dir).context("creating the storage directory")?;
@@ -226,20 +246,35 @@ fn run(cli: Cli) -> Result<(), String> {
             for &log_size in &log_sizes {
                 for &block_size in &block_sizes {
                     for kind in StoreKind::ALL {
+                        if !stores.is_empty() && !stores.iter().any(|s| s == &format!("{kind:?}")) {
+                            continue;
+                        }
                         let num_blocks = 1u64 << log_size;
                         let store = match storage {
-                            Backend::Memory => build(kind, num_blocks, block_size, |b, r| {
-                                Ok(MemStorage::new(b, r))
-                            })?,
+                            Backend::Memory => {
+                                build(kind, num_blocks, block_size, linear_position_map, |b, r| {
+                                    Ok(MemStorage::new(b, r))
+                                })?
+                            }
                             Backend::File => {
                                 let path =
                                     dir.join(format!("{kind:?}-{log_size}-{block_size}.rows"));
-                                build(kind, num_blocks, block_size, |b, r| {
+                                build(kind, num_blocks, block_size, linear_position_map, |b, r| {
                                     FileStorage::create(&path, b, r)
                                 })?
                             }
                         };
-                        let result = time_store(store, kind, block_size, accesses)?;
+                        let position_map =
+                            if matches!(kind, StoreKind::Encrypted | StoreKind::Permuted) {
+                                "none"
+                            } else if linear_position_map
+                                || num_blocks <= oram::config::LINEAR_POSITION_MAP_MAX
+                            {
+                                "linear"
+                            } else {
+                                "recursive"
+                            };
+                        let result = time_store(store, kind, position_map, block_size, accesses)?;
                         eprintln!(
                             "{kind:?} 2^{log_size} x {block_size} B: {:.1} us/access ({:.1} storage, max stash {})",
                             result.mean_us, result.storage_us, result.max_stash

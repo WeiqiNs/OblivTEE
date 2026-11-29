@@ -6,6 +6,7 @@
 
 mod binding;
 mod claims;
+mod confidential_space;
 mod error;
 #[cfg(feature = "simulated")]
 mod simulated;
@@ -13,6 +14,7 @@ mod verify;
 
 pub use binding::{Binding, key_hash};
 pub use claims::Claims;
+pub use confidential_space::{ConfidentialSpace, LAUNCHER_SOCKET};
 pub use error::AttestError;
 #[cfg(feature = "simulated")]
 pub use simulated::{ClaimOverrides, Simulated};

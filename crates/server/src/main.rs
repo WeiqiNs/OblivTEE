@@ -4,10 +4,18 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use attest::Simulated;
+use attest::{Attester, ConfidentialSpace, Simulated};
 use clap::{Parser, ValueEnum};
 use oram::{CircuitEviction, Eviction, MemStorage, Oram, OramConfig, PathEviction, RecordStore};
 use server::{AppState, router};
+
+#[derive(Clone, Copy, ValueEnum)]
+enum AttesterKind {
+    /// Tokens from a local test root: proves nothing about hardware.
+    Simulated,
+    /// Tokens from the Confidential Space launcher (only inside a Confidential Space VM).
+    ConfidentialSpace,
+}
 
 #[derive(Clone, Copy, ValueEnum)]
 enum Scheme {
@@ -33,6 +41,9 @@ struct Cli {
     /// Bytes per record.
     #[arg(long, default_value_t = 256)]
     block_size: usize,
+    /// Where attestation tokens come from.
+    #[arg(long, value_enum, default_value_t = AttesterKind::Simulated)]
+    attester: AttesterKind,
     /// The audience tokens are issued for.
     #[arg(long, default_value = "oblivtee-client")]
     audience: String,
@@ -62,19 +73,30 @@ async fn run(cli: Cli) -> Result<(), String> {
         Scheme::Path => store::<PathEviction>(cli.blocks, cli.block_size)?,
         Scheme::Circuit => store::<CircuitEviction>(cli.blocks, cli.block_size)?,
     };
-    let attester = Simulated::new(&cli.image_digest, "GCP_INTEL_TDX").map_err(|e| e.to_string())?;
-    if let Some(parent) = cli.write_test_root.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(&cli.write_test_root, attester.root_der()).map_err(|e| e.to_string())?;
-    eprintln!(
-        "SIMULATED attestation: proves nothing about hardware. Test root written to {}",
-        cli.write_test_root.display()
-    );
+    let attester: Box<dyn Attester + Send + Sync> = match cli.attester {
+        AttesterKind::ConfidentialSpace => {
+            eprintln!("attestation: Confidential Space launcher");
+            Box::new(ConfidentialSpace::default())
+        }
+        AttesterKind::Simulated => {
+            let simulated =
+                Simulated::new(&cli.image_digest, "GCP_INTEL_TDX").map_err(|e| e.to_string())?;
+            if let Some(parent) = cli.write_test_root.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            std::fs::write(&cli.write_test_root, simulated.root_der())
+                .map_err(|e| e.to_string())?;
+            eprintln!(
+                "SIMULATED attestation: proves nothing about hardware. Test root written to {}",
+                cli.write_test_root.display()
+            );
+            Box::new(simulated)
+        }
+    };
     let state = Arc::new(AppState::new(
         store,
         cli.block_size,
-        Box::new(attester),
+        attester,
         &cli.audience,
     ));
     let listener = tokio::net::TcpListener::bind(&cli.listen)

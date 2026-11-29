@@ -70,6 +70,34 @@ def latency(results: list[dict], out: Path) -> None:
     fig.savefig(out / "breakdown.png", dpi=150, bbox_inches="tight")
 
 
+def position_map(recursive: list[dict], linear: list[dict], out: Path) -> None:
+    """ORAM latency with the linear position map against the recursive one, 64-byte blocks."""
+    fig, ax = plt.subplots(figsize=(6.5, 3.8))
+    for store, color in (("PathOram", "#2a9d3a"), ("CircuitOram", "#d62728")):
+        for rows, style, kind in ((linear, "--", "linear map"), (recursive, "-", "recursive map")):
+            pts = sorted(
+                (r for r in rows if r["store"] == store and r["block_size"] == 64 and r["num_blocks"] >= 2**14),
+                key=lambda r: r["num_blocks"],
+            )
+            ax.plot(
+                [r["num_blocks"] for r in pts],
+                [r["mean_us"] for r in pts],
+                style,
+                marker="o",
+                color=color,
+                label=f"{LABELS[store].split(' (')[0]}, {kind}",
+            )
+    ax.set(
+        xscale="log",
+        yscale="log",
+        xlabel="records",
+        ylabel="microseconds per access (64 B blocks)",
+        title="Position map: linear scan vs recursive ORAM",
+    )
+    ax.legend(fontsize=8)
+    fig.savefig(out / "position_map.png", dpi=150, bbox_inches="tight")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("results", type=Path)
@@ -78,6 +106,9 @@ def main() -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     attack(json.loads((args.results / "attack.json").read_text()), args.out)
     latency(json.loads((args.results / "latency.json").read_text()), args.out)
+    linear = args.results / "latency-linear.json"
+    if linear.exists():
+        position_map(json.loads((args.results / "latency.json").read_text()), json.loads(linear.read_text()), args.out)
 
 
 if __name__ == "__main__":

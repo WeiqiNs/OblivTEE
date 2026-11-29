@@ -340,3 +340,89 @@ fn circuit_oram_keeps_a_near_empty_stash_where_path_oram_overflows() {
     }
     assert!(oram.metrics().max_stash <= 1);
 }
+
+const RECURSIVE_BLOCKS: u64 = 8192;
+
+fn recursive_store_matches_a_model<E: Eviction>() {
+    let config = config::<E>(RECURSIVE_BLOCKS);
+    assert!(
+        !config.linear_position_map(),
+        "8192 blocks should use the recursive position map"
+    );
+    let mut oram = Oram::<E, _>::seeded(config, |b, r| Ok(MemStorage::new(b, r)), 21).unwrap();
+    let mut model: HashMap<u64, Vec<u8>> = HashMap::new();
+    let mut rng = StdRng::seed_from_u64(2);
+    for step in 0..1500u64 {
+        let id = if step % 3 == 0 {
+            rng.random_range(0..64)
+        } else {
+            rng.random_range(0..RECURSIVE_BLOCKS)
+        };
+        let expected = model.get(&id).cloned().unwrap_or_else(|| vec![0; BLOCK]);
+        let got = if rng.random_bool(0.5) {
+            model.insert(id, block(step));
+            oram.access(id, Op::Write(block(step))).unwrap()
+        } else {
+            oram.access(id, Op::Read).unwrap()
+        };
+        assert_eq!(got, expected, "step {step}, id {id}");
+    }
+}
+
+#[test]
+fn recursive_position_maps_match_a_model_in_both_schemes() {
+    recursive_store_matches_a_model::<PathEviction>();
+    recursive_store_matches_a_model::<CircuitEviction>();
+}
+
+fn first_accesses_read_uniform_paths<E: Eviction>() {
+    let (mut oram, log) = traced::<E>(RECURSIVE_BLOCKS, 13);
+    let depth = config::<E>(RECURSIVE_BLOCKS).depth();
+    for id in 0..4096 {
+        let _ = oram.access(id, Op::Read).unwrap();
+    }
+    let bins = 64usize;
+    let mut counts = vec![0u64; bins];
+    for access in path_leaves::<E>(&log.take(), depth) {
+        counts[(access[0] >> (depth - 6)) as usize] += 1;
+    }
+    assert!(
+        chi_square(&counts) < chi_square_bound((bins - 1) as f64),
+        "first accesses are not uniform: {counts:?}"
+    );
+}
+
+#[test]
+fn first_accesses_through_a_recursive_map_read_uniform_paths() {
+    first_accesses_read_uniform_paths::<PathEviction>();
+    first_accesses_read_uniform_paths::<CircuitEviction>();
+}
+
+#[cfg(feature = "trace")]
+fn recursive_in_vm_trace_is_identical<E: Eviction>() {
+    let mut traces = Vec::new();
+    for (seed, ids) in [(1, [0u64, 0, 0, 0]), (2, [8191, 3, 4096, 3])] {
+        let (mut oram, _) = traced::<E>(RECURSIVE_BLOCKS, seed);
+        let _ = oram::oblivious::take_trace();
+        for (i, id) in ids.into_iter().enumerate() {
+            let op = if i % 2 == 0 {
+                Op::Read
+            } else {
+                Op::Write(block(id))
+            };
+            let _ = oram.access(id, op).unwrap();
+        }
+        traces.push(oram::oblivious::take_trace());
+    }
+    assert_eq!(
+        traces[0], traces[1],
+        "the recursive in-VM access pattern depends on the data"
+    );
+}
+
+#[cfg(feature = "trace")]
+#[test]
+fn recursive_in_vm_traces_are_identical_for_both_schemes() {
+    recursive_in_vm_trace_is_identical::<PathEviction>();
+    recursive_in_vm_trace_is_identical::<CircuitEviction>();
+}

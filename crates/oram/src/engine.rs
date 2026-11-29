@@ -138,7 +138,7 @@ fn write_path<S: Storage>(
 /// A doubly oblivious tree ORAM with eviction scheme `E` over storage `S`.
 pub struct Oram<E: Eviction, S: Storage> {
     config: OramConfig,
-    posmap: PositionMap,
+    posmap: PositionMap<E>,
     stash: Stash,
     cipher: BucketCipher,
     storage: S,
@@ -186,7 +186,7 @@ impl<E: Eviction, S: Storage> Oram<E, S> {
         E::check(&config)?;
         let cipher = BucketCipher::new(&config, &mut rng);
         let storage = make_storage(config.num_buckets(), cipher.row_len())?;
-        let posmap = PositionMap::new(config.num_blocks(), config.num_leaves(), &mut rng);
+        let posmap = PositionMap::new(&config, &mut rng)?;
         let stash = Stash::new(config.stash_capacity(), config.block_size());
         Ok(Self {
             config,
@@ -250,7 +250,24 @@ impl<E: Eviction, S: Storage> Oram<E, S> {
                 });
             }
         };
-        let result = self.access_unchecked(id, is_write, &data);
+        self.guarded(id, |block| cmov_bytes(is_write, block, &data))
+    }
+
+    /// Applies `update` to block `id` inside one access and returns its previous contents. `update` must touch the
+    /// same memory whatever the block holds (the recursive position map uses it).
+    pub(crate) fn update(
+        &mut self,
+        id: BlockId,
+        update: impl FnOnce(&mut [u8]),
+    ) -> Result<Vec<u8>> {
+        if self.poisoned {
+            return Err(OramError::Poisoned);
+        }
+        self.guarded(id, update)
+    }
+
+    fn guarded(&mut self, id: BlockId, update: impl FnOnce(&mut [u8])) -> Result<Vec<u8>> {
+        let result = self.access_unchecked(id, update);
         if let Err(error) = &result
             && error.is_failure()
         {
@@ -259,15 +276,13 @@ impl<E: Eviction, S: Storage> Oram<E, S> {
         result
     }
 
-    fn access_unchecked(
-        &mut self,
-        id: BlockId,
-        is_write: subtle::Choice,
-        data: &[u8],
-    ) -> Result<Vec<u8>> {
+    fn access_unchecked(&mut self, id: BlockId, update: impl FnOnce(&mut [u8])) -> Result<Vec<u8>> {
         let start = Instant::now();
         let new_leaf = self.rng.random_range(0..self.config.num_leaves());
-        let old_leaf = self.posmap.get_and_set(id, new_leaf);
+        let num_leaves = self.config.num_leaves();
+        let old_leaf = self
+            .posmap
+            .get_and_set(id, new_leaf, num_leaves, &mut self.rng)?;
         let mut path = read_path(
             &self.config,
             &self.cipher,
@@ -279,7 +294,7 @@ impl<E: Eviction, S: Storage> Oram<E, S> {
         take_matching(&mut path, id, &mut block);
         take_matching(self.stash.slots_mut(), id, &mut block);
         let previous = block.data.clone();
-        cmov_bytes(is_write, &mut block.data, data);
+        update(&mut block.data);
         block.id = id;
         block.leaf = new_leaf;
         let _ = self.stash.insert(&block);

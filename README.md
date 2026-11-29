@@ -36,22 +36,26 @@ Per access, file-backed storage, mean of 1,000 timed accesses after 1,000 warm-u
 
 | records | block | Path ORAM | Circuit ORAM | encrypted baseline |
 |---|---|---|---|---|
-| 1,024 | 64 B | 103 µs | 51 µs | 1.2 µs |
-| 1,024 | 4 KiB | 799 µs | 347 µs | 4.3 µs |
-| 1,048,576 | 64 B | 2.21 ms | 2.15 ms | 2.3 µs |
-| 1,048,576 | 4 KiB | 3.49 ms | 2.95 ms | 4.5 µs |
+| 1,024 | 64 B | 100 µs | 48 µs | 2.0 µs |
+| 1,024 | 4 KiB | 820 µs | 417 µs | 3.8 µs |
+| 1,048,576 | 64 B | 422 µs | 183 µs | 2.5 µs |
+| 1,048,576 | 4 KiB | 1.77 ms | 1.08 ms | 4.4 µs |
 
-- **Circuit ORAM is about twice as fast as Path ORAM for small and medium stores**, although it reads and writes
-  three paths per access to Path ORAM's one. Its eviction moves at most one block per level and makes two cheap
-  metadata passes; Path ORAM's doubly oblivious eviction needs three oblivious sorts over the stash, the path and one
-  filler per slot.
+- **Circuit ORAM is about twice as fast as Path ORAM at every size**, although it reads and writes three paths per
+  access to Path ORAM's one. Its eviction moves at most one block per level and makes two cheap metadata passes;
+  Path ORAM's doubly oblivious eviction needs three oblivious sorts over the stash, the path and one filler per slot.
 - **Circuit ORAM's stash stays empty or nearly so** (peak 0 at the default 3 slots per bucket, peak 1 even at 2);
-  Path ORAM's peaked at 5 to 10 with 4 slots per bucket.
-- **At a million records the position map dominates.** It is scanned in full on every access to stay oblivious, so
-  both schemes converge (below). A recursive position map, stored in a smaller ORAM, is the known fix and the next
-  step.
+  Path ORAM's peaked at 3 to 10 with 4 slots per bucket.
+- **The position map is recursive above 4,096 records.** Scanning a linear map on every access dominated at a
+  million records (about 1.5 ms for either scheme); keeping it in a smaller ORAM of the same scheme, 64 leaves per
+  block, cuts a million-record access with 64-byte blocks from 1,486 to 422 µs (Path ORAM, 3.5x) and from 1,497 to
+  183 µs (Circuit ORAM, 8.2x). Below about 65,000 records the extra small ORAM accesses cost Path ORAM up to 1.5x;
+  Circuit ORAM gains from about 16,000 records with 1 KiB blocks. Never-written map entries yield a fresh random leaf,
+  so a record's first access reads a random path like every other (tested).
 - Circuit ORAM moves about 2.3 times the bytes per access (three paths), which matters more once storage is a real
   cloud disk.
+
+![Position map: linear vs recursive](figures/position_map.png)
 
 ![Where the time goes](figures/breakdown.png)
 
@@ -90,6 +94,8 @@ cargo build --release -p bench
 ./target/release/oblivtee-bench attack --blocks 1024 --queries 20000 --seeds 1,2,3 --out results/attack.json
 ./target/release/oblivtee-bench latency --log-sizes 10,12,14,16,18,20 --block-sizes 64,1024,4096 \
     --accesses 1000 --storage file --out results/latency.json
+./target/release/oblivtee-bench latency --log-sizes 14,16,18,20 --block-sizes 64,1024,4096 --accesses 1000 \
+    --storage file --linear-position-map --stores PathOram,CircuitOram --out results/latency-linear.json
 uv run --with matplotlib python scripts/plots.py results --out figures
 ```
 
@@ -115,9 +121,11 @@ another root; in every refused case the tests check that no query reached the se
 
 ## Status and roadmap
 
-Done: the doubly oblivious store, the attack and benchmarks (Phase 1); attestation verification, the HPKE server and
-client, with a simulated attester (Phase 2). Next (see `PLAN.md`): a recursive position map; reproducible builds
-logged in a transparency log; then real Confidential Space tokens and measurements on Google Cloud. Google's
+Done: the doubly oblivious store with a recursive position map, the attack and benchmarks (Phase 1); attestation
+verification, the HPKE server and client, with simulated and Confidential Space attesters (Phase 2). In progress:
+reproducible builds signed and logged with Sigstore (Phase 3; `Dockerfile`, `scripts/check-reproducible.sh`,
+`.github/workflows/release.yml`, `scripts/policy-from-sigstore.sh`); then real tokens and measurements on Google
+Cloud (Phase 4). Google's
 documentation lists Intel TDX but no SEV-SNP hardware model for Confidential Space, so the hardware is a policy
 setting and the first cloud session confirms what is available.
 

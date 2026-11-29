@@ -5,6 +5,9 @@ use crate::error::{OramError, Result};
 /// The largest block count: bucket indices must fit in the 32 bits the cipher's nonce gives them.
 pub const MAX_BLOCKS: u64 = 1 << 30;
 
+/// Stores up to this many blocks scan a linear position map; larger ones keep it in a recursive ORAM.
+pub const LINEAR_POSITION_MAP_MAX: u64 = 1 << 12;
+
 /// The parameters an [`OramConfig`] is built from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OramParams {
@@ -23,6 +26,7 @@ pub struct OramParams {
 pub struct OramConfig {
     params: OramParams,
     depth: u32,
+    linear_position_map: bool,
 }
 
 impl OramConfig {
@@ -42,7 +46,12 @@ impl OramConfig {
             ));
         }
         let depth = params.num_blocks.next_power_of_two().trailing_zeros();
-        Ok(Self { params, depth })
+        let linear_position_map = params.num_blocks <= LINEAR_POSITION_MAP_MAX;
+        Ok(Self {
+            params,
+            depth,
+            linear_position_map,
+        })
     }
 
     /// The block count.
@@ -85,6 +94,19 @@ impl OramConfig {
     #[must_use]
     pub fn num_buckets(&self) -> u64 {
         (1 << (self.depth + 1)) - 1
+    }
+
+    /// Whether the position map is a linear array (otherwise a recursive ORAM).
+    #[must_use]
+    pub fn linear_position_map(&self) -> bool {
+        self.linear_position_map
+    }
+
+    /// This config with a linear position map whatever the size: for comparing against the recursive map.
+    #[must_use]
+    pub fn with_linear_position_map(mut self) -> Self {
+        self.linear_position_map = true;
+        self
     }
 
     /// Slots on one root-to-leaf path.
