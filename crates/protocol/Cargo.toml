@@ -1,0 +1,19 @@
+[package]
+name = "protocol"
+version = "0.1.0"
+description = "OblivTEE's wire format: attestation responses and HPKE-sealed, fixed-size queries"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chacha20poly1305 = "0.11.0"
+hpke = { version = "0.15.2", features = ["hkdfsha2"] }
+oram = { path = "../oram" }
+rand = "0.10.4"
+serde = { version = "1.0.229", features = ["derive"] }
+thiserror = "2.0.21"

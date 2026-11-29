@@ -93,11 +93,33 @@ cargo build --release -p bench
 uv run --with matplotlib python scripts/plots.py results --out figures
 ```
 
+## Verify before you query (Phase 2)
+
+A client never sends a query to a server it has not verified. `GET /attestation?nonce=...` returns the server's
+HPKE public key and a Confidential Space attestation token (`docs/attestation.md`); the client checks the token's
+certificate chain against a pinned root, its RS256 signature, the hardware, debug state, image digest and audience,
+and that the token carries both its own fresh nonce and the hash of the presented key. Only then does it seal
+fixed-size queries to that key (RFC 9180 HPKE: X25519, HKDF-SHA256, ChaCha20-Poly1305); replies come back sealed
+under a key exported from the same context.
+
+```sh
+cargo run --release -p server -- --listen 127.0.0.1:8080 --blocks 1024 --block-size 64
+cargo run --release -p client -- --image-digest sha256:0000000000000000000000000000000000000000000000000000000000000000 \
+    --block-size 64 write 42 "hello"
+```
+
+Locally the server uses a **simulated attester**: tokens in exactly the Confidential Space format under a test root,
+which proves nothing about hardware. Tests cover forged, tampered, expired and replayed tokens, untrusted and
+malformed chains, each policy claim, and hostile servers that present a different key, replay a token or chain to
+another root; in every refused case the tests check that no query reached the server.
+
 ## Status and roadmap
 
-Phase 1 (this): the doubly oblivious store, the attack and local benchmarks. Next (see `PLAN.md`):
-attestation and end-to-end encryption so a client can verify the code before sending a query; reproducible builds
-logged in a transparency log; then measurements inside a real SEV-SNP confidential VM on Google Cloud.
+Done: the doubly oblivious store, the attack and benchmarks (Phase 1); attestation verification, the HPKE server and
+client, with a simulated attester (Phase 2). Next (see `PLAN.md`): a recursive position map; reproducible builds
+logged in a transparency log; then real Confidential Space tokens and measurements on Google Cloud. Google's
+documentation lists Intel TDX but no SEV-SNP hardware model for Confidential Space, so the hardware is a policy
+setting and the first cloud session confirms what is available.
 
 ## Prior work
 
