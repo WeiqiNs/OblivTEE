@@ -1,0 +1,106 @@
+# OblivTEE
+
+A record store whose host learns neither what is stored nor which record each query touches. Records live in a
+**doubly oblivious ORAM** (Path ORAM and Circuit ORAM, measured head to head) meant to run inside an AMD SEV-SNP
+confidential VM.
+
+Encryption hides contents, and a confidential VM hides memory contents, but neither hides the **access pattern**:
+the cloud host still sees which rows of the VM's disk, and which pages of its memory, each query touches. Those
+patterns are enough to recover queries. ORAM hides them on disk; making the ORAM's own bookkeeping oblivious hides
+them in the VM's memory too.
+
+## Result: what the host learns from the storage trace
+
+![Queries identified from the storage trace](figures/attack.png)
+
+A host watches the rows touched while 20,000 queries run against 1,024 records. Queries follow a Zipf distribution
+(a few records are asked for far more than the rest) whose popularity order the attacker knows. Mean of three seeds:
+
+| store | queries the host identifies |
+|---|---|
+| encrypted records at fixed rows | **100%** (the row is the record) |
+| encrypted records at a secret random permutation | **44.8%** (41.2 to 48.4%), by matching row frequency to popularity |
+| doubly oblivious Path ORAM | **0.12%** |
+| doubly oblivious Circuit ORAM | **0.12%** |
+
+Against both ORAMs the same attacker does no better than chance over 1,024 records, and far worse than ignoring
+the trace and always guessing the most popular record (13.3%). Encryption, and even a secret permutation, do not
+hide what is being looked up.
+
+## Cost
+
+![Latency per access](figures/latency.png)
+
+Per access, file-backed storage, mean of 1,000 timed accesses after 1,000 warm-up accesses, on an AMD Ryzen 7
+9800X3D (not yet inside a confidential VM):
+
+| records | block | Path ORAM | Circuit ORAM | encrypted baseline |
+|---|---|---|---|---|
+| 1,024 | 64 B | 103 µs | 51 µs | 1.2 µs |
+| 1,024 | 4 KiB | 799 µs | 347 µs | 4.3 µs |
+| 1,048,576 | 64 B | 2.21 ms | 2.15 ms | 2.3 µs |
+| 1,048,576 | 4 KiB | 3.49 ms | 2.95 ms | 4.5 µs |
+
+- **Circuit ORAM is about twice as fast as Path ORAM for small and medium stores**, although it reads and writes
+  three paths per access to Path ORAM's one. Its eviction moves at most one block per level and makes two cheap
+  metadata passes; Path ORAM's doubly oblivious eviction needs three oblivious sorts over the stash, the path and one
+  filler per slot.
+- **Circuit ORAM's stash stays empty or nearly so** (peak 0 at the default 3 slots per bucket, peak 1 even at 2);
+  Path ORAM's peaked at 5 to 10 with 4 slots per bucket.
+- **At a million records the position map dominates.** It is scanned in full on every access to stay oblivious, so
+  both schemes converge (below). A recursive position map, stored in a smaller ORAM, is the known fix and the next
+  step.
+- Circuit ORAM moves about 2.3 times the bytes per access (three paths), which matters more once storage is a real
+  cloud disk.
+
+![Where the time goes](figures/breakdown.png)
+
+## What is tested
+
+The `oram` crate's tests run against both schemes through one generic suite:
+- **Correctness:** 1,500 random reads and writes against a hash-map model; no block is ever held twice.
+- **Host trace:** access-path leaves are uniform (chi-square), consecutive leaves independent, even when one record
+  is queried over and over; Circuit ORAM's eviction paths do not depend on the workload.
+- **In-VM trace:** with the `trace` feature, every access to the position map, stash, working path and eviction
+  arrays is recorded; two different workloads produce **identical** traces.
+- **Integrity:** tampered, moved and replayed rows are rejected, and the store is poisoned afterwards.
+- **Overflow:** a too-small stash is detected and poisons the store.
+
+`THREAT_MODEL.md` states what is and is not protected (cache-line side channels, query timing and denial of service
+are not). `docs/architecture.md` describes the design, modelled on
+[OblivLib](https://github.com/WeiqiNs/OblivLib).
+
+## Usage
+
+```rust
+use oram::{CircuitOram, Op};
+
+let mut store = CircuitOram::in_memory(1024, 64)?;
+store.access(7, Op::Write(vec![1; 64]))?;
+assert_eq!(store.access(7, Op::Read)?, vec![1; 64]);
+# Ok::<(), oram::OramError>(())
+```
+
+## Reproducing
+
+```sh
+cargo test --workspace                          # both schemes, host-trace tests
+cargo test -p oram --features trace             # adds the in-VM trace tests
+cargo build --release -p bench
+./target/release/oblivtee-bench attack --blocks 1024 --queries 20000 --seeds 1,2,3 --out results/attack.json
+./target/release/oblivtee-bench latency --log-sizes 10,12,14,16,18,20 --block-sizes 64,1024,4096 \
+    --accesses 1000 --storage file --out results/latency.json
+uv run --with matplotlib python scripts/plots.py results --out figures
+```
+
+## Status and roadmap
+
+Phase 1 (this): the doubly oblivious store, the attack and local benchmarks. Next (see `PLAN.md`):
+attestation and end-to-end encryption so a client can verify the code before sending a query; reproducible builds
+logged in a transparency log; then measurements inside a real SEV-SNP confidential VM on Google Cloud.
+
+## Prior work
+
+Path ORAM (Stefanov et al., CCS 2013); Circuit ORAM (Wang, Chan and Shi, CCS 2015); doubly oblivious ORAM in
+enclaves: ZeroTrace (Sasy, Gorbunov and Fletcher, NDSS 2018) and Oblix (Mishra et al., S&P 2018); Signal's private
+contact discovery. This project contributes an implementation, its tests and measurements, not a new scheme.

@@ -1,0 +1,43 @@
+# Threat model
+
+OblivTEE is a record store meant to run inside a confidential VM (AMD SEV-SNP) on someone else's cloud. This file
+states what it protects, against whom, and what it does not.
+
+## Adversary
+
+The cloud host and operator, fully malicious. They:
+- see every row the VM reads from and writes to its disk, and when;
+- see the VM's memory accesses at page granularity (through page faults and nested page tables), and timing at that
+  granularity;
+- may alter, drop, reorder, move or replay any row on disk;
+- see the VM's network traffic.
+
+## What is protected
+
+| Property | How | Tested by |
+|---|---|---|
+| Record contents | AES-256-GCM per bucket under a key generated in the VM and never persisted | `cipher` unit tests |
+| Which record a query touched (disk) | Path or Circuit ORAM: each query reads a uniformly random path, plus public eviction paths | `*_host_trace_is_oblivious`: uniform access-path leaves, independent consecutive leaves, workload-independent eviction paths |
+| Which record a query touched (VM memory) | Doubly oblivious engine: the position map, stash and eviction touch the same addresses in the same order whatever the query | `in_vm_traces_are_identical_for_both_schemes` (the `trace` feature records every in-VM access by region and index) |
+| Read versus write | One code path for both; the write is a constant-time select | the same in-VM trace test mixes reads and writes |
+| Integrity and freshness of rows | GCM authentication with (bucket index, version) as nonce and associated data; versions kept in the VM | `moved_replayed_or_altered_rows_fail_authentication`, `tampering_is_detected_in_either_scheme` |
+
+After any integrity, storage or stash-overflow failure the store is poisoned and refuses further queries.
+
+## What is not protected
+
+- **Cache-line and microarchitectural side channels** below page granularity (cache timing, branch predictors,
+  speculative execution). The code avoids secret-dependent branches and indexing and uses `subtle`'s constant-time
+  selects, but the compiler and CPU are not verified to preserve that; it is a mitigation, not a guarantee.
+- **The number and timing of queries.** Each query costs the same, but the host sees how many there are and when.
+- **Denial of service.** The host can stop, delete or corrupt everything; corruption is detected, not prevented.
+- **Bugs in AMD's or Google's firmware**, and the hardware root of trust itself.
+- **Attestation and transport** are not part of this phase: until Phase 2, nothing proves to a client which code is
+  running. The store's guarantees hold only for code that really runs inside the confidential VM.
+
+## Deliberately public
+
+- Bucket indices of the paths read and written (they are the randomised ORAM access pattern).
+- The per-bucket version counter, indexed by bucket index (it follows the public path).
+- Store size, block size, bucket size and stash capacity.
+- The eviction-path order of Circuit ORAM (deterministic by design).

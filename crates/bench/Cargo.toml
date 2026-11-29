@@ -1,0 +1,22 @@
+[package]
+name = "bench"
+version = "0.1.0"
+description = "Non-oblivious baselines, the access-pattern attack, and benchmarks for OblivTEE"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "oblivtee-bench"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+oram = { path = "../oram" }
+rand = "0.10.4"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"

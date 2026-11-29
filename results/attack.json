@@ -1,0 +1,86 @@
+[
+  {
+    "store": "Encrypted",
+    "num_blocks": 1024,
+    "queries": 20000,
+    "accuracy": 1.0,
+    "no_trace_accuracy": 0.13317040959525459
+  },
+  {
+    "store": "Permuted",
+    "num_blocks": 1024,
+    "queries": 20000,
+    "accuracy": 0.41225,
+    "no_trace_accuracy": 0.13317040959525459
+  },
+  {
+    "store": "PathOram",
+    "num_blocks": 1024,
+    "queries": 20000,
+    "accuracy": 0.00135,
+    "no_trace_accuracy": 0.13317040959525459
+  },
+  {
+    "store": "CircuitOram",
+    "num_blocks": 1024,
+    "queries": 20000,
+    "accuracy": 0.00135,
+    "no_trace_accuracy": 0.13317040959525459
+  },
+  {
+    "store": "Encrypted",
+    "num_blocks": 1024,
+    "queries": 20000,
+    "accuracy": 1.0,
+    "no_trace_accuracy": 0.13317040959525459
+  },
+  {
+    "store": "Permuted",
+    "num_blocks": 1024,
+    "queries": 20000,
+    "accuracy": 0.4835,
+    "no_trace_accuracy": 0.13317040959525459
+  },
+  {
+    "store": "PathOram",
+    "num_blocks": 1024,
+    "queries": 20000,
+    "accuracy": 0.0014,
+    "no_trace_accuracy": 0.13317040959525459
+  },
+  {
+    "store": "CircuitOram",
+    "num_blocks": 1024,
+    "queries": 20000,
+    "accuracy": 0.0014,
+    "no_trace_accuracy": 0.13317040959525459
+  },
+  {
+    "store": "Encrypted",
+    "num_blocks": 1024,
+    "queries": 20000,
+    "accuracy": 1.0,
+    "no_trace_accuracy": 0.13317040959525459
+  },
+  {
+    "store": "Permuted",
+    "num_blocks": 1024,
+    "queries": 20000,
+    "accuracy": 0.4489,
+    "no_trace_accuracy": 0.13317040959525459
+  },
+  {
+    "store": "PathOram",
+    "num_blocks": 1024,
+    "queries": 20000,
+    "accuracy": 0.00095,
+    "no_trace_accuracy": 0.13317040959525459
+  },
+  {
+    "store": "CircuitOram",
+    "num_blocks": 1024,
+    "queries": 20000,
+    "accuracy": 0.00095,
+    "no_trace_accuracy": 0.13317040959525459
+  }
+]

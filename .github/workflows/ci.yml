@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Rust
+        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Test with the in-VM trace
+        run: cargo test -p oram --features trace
+
+      - name: Benchmark smoke run
+        run: |
+          cargo run --release -p bench -- attack --blocks 256 --queries 2000 --seeds 1 --out target/smoke/attack.json
+          cargo run --release -p bench -- latency --log-sizes 8 --block-sizes 64 --accesses 50 --out target/smoke/latency.json
