@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/oram", "crates/bench"]
+members = ["crates/oram", "crates/bench", "crates/attest"]
 
 [workspace.package]
 edition = "2024"
@@ -17,3 +17,8 @@ pedantic = { level = "warn", priority = -1 }
 unwrap_used = "warn"
 expect_used = "warn"
 allow_attributes_without_reason = "warn"
+
+# Dependencies (big-integer RSA, AES) compiled optimised in dev and test builds: key generation in tests is otherwise
+# many times slower.
+[profile.dev.package."*"]
+opt-level = 3

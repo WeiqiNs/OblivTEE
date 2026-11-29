@@ -32,8 +32,8 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
-      - name: Test with the in-VM trace
-        run: cargo test -p oram --features trace
+      - name: Test with every feature (in-VM trace, simulated attester)
+        run: cargo test --workspace --all-features
 
       - name: Benchmark smoke run
         run: |
