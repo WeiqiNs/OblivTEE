@@ -62,3 +62,20 @@ hardware evidence, and say so in the threat model.
 The plan's "SEV-SNP" becomes "a confidential VM attested through Confidential Space, TDX or SEV-SNP". The threat
 model's page-level adversary applies to both. The first cloud session confirms which machine types the free trial
 allows and records real PKI tokens.
+
+## Confirmed on real hardware (2026-11-29)
+
+One Confidential Space VM (`c3-standard-4`, `--confidential-compute-type TDX`, image family `confidential-space`,
+image `261100`) ran the released server image by its linux/amd64 digest for a few minutes; the project was deleted
+afterwards. Findings:
+- The token matched this document: RS256, a three-certificate `x5c` chain ending in Google's "Confidential Space
+  Root CA" (SHA-1 `B9:51:20:74:2C:24:E3:AA:34:04:2E:1C:3B:A3:AA:D2:8B:21:23:21`, the published value; valid to 2034),
+  one-hour lifetime, `eat_nonce` an array echoing both 64-character hex nonces, `hwmodel = GCP_INTEL_TDX`,
+  `swversion = ["261100"]`, `dbgstat = disabled-since-boot`, support attributes `LATEST, STABLE, USABLE`.
+- `submods.container.image_digest` is the **platform manifest** digest the VM was told to run (the reproducible
+  `sha256:66b763ec...`), not the release index digest.
+- TDX tokens carry `tdx.gcp_attester_tcb_status` (`UpToDate` here); the verifier now requires `UpToDate` for TDX.
+- The launcher served the container's port 8080 directly on the VM's address (host networking).
+- The documented `--confidential-compute-type` values for Confidential Space are `SEV` and `TDX`; SEV-SNP was not
+  tried. The verifier's real-token test (`a_real_confidential_space_token_verifies_and_a_tampered_copy_does_not`)
+  checks the recorded token against Google's root at its issue time.

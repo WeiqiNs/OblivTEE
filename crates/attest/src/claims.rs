@@ -53,6 +53,20 @@ pub struct Submods {
     pub confidential_space: ConfidentialSpace,
 }
 
+/// `tdx`: Google's assessment of the Intel TDX attester's trusted computing base.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tdx {
+    /// `UpToDate` when the platform's TDX firmware has every security fix Intel lists.
+    #[serde(default)]
+    pub gcp_attester_tcb_status: String,
+    /// The TCB date the status refers to.
+    #[serde(default)]
+    pub gcp_attester_tcb_date: String,
+    /// Intel's TCB evaluation data number.
+    #[serde(default)]
+    pub tcb_evaluation_data_number: u64,
+}
+
 /// The token's claims.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Claims {
@@ -79,4 +93,7 @@ pub struct Claims {
     /// Sub-module claims.
     #[serde(default)]
     pub submods: Submods,
+    /// TDX trusted computing base status (TDX tokens only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tdx: Option<Tdx>,
 }

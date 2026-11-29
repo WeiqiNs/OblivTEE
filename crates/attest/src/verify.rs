@@ -136,6 +136,52 @@ fn require(claim: &'static str, ok: bool, found: impl Into<String>) -> Result<()
     }
 }
 
+/// Checks the token's times and every claim the policy fixes.
+fn check_claims(claims: &Claims, policy: &Policy, now: SystemTime) -> Result<(), AttestError> {
+    let (now_s, skew) = (seconds(now), policy.clock_skew.as_secs());
+    if claims.nbf > now_s + skew || now_s >= claims.exp + skew {
+        return Err(AttestError::TokenTime);
+    }
+    require("iss", claims.iss == policy.issuer, &claims.iss)?;
+    require("aud", claims.aud == policy.audience, &claims.aud)?;
+    require(
+        "swname",
+        claims.swname == "CONFIDENTIAL_SPACE",
+        &claims.swname,
+    )?;
+    require(
+        "dbgstat",
+        claims.dbgstat == "disabled-since-boot",
+        &claims.dbgstat,
+    )?;
+    require("secboot", claims.secboot, claims.secboot.to_string())?;
+    require(
+        "hwmodel",
+        policy.hardware.contains(&claims.hwmodel),
+        &claims.hwmodel,
+    )?;
+    let support = &claims.submods.confidential_space.support_attributes;
+    require(
+        "support_attributes",
+        !policy.require_stable || support.iter().any(|a| a == "STABLE"),
+        support.join(","),
+    )?;
+    if claims.hwmodel == "GCP_INTEL_TDX" {
+        let status = claims
+            .tdx
+            .as_ref()
+            .map_or("missing", |tdx| tdx.gcp_attester_tcb_status.as_str());
+        require("tdx.gcp_attester_tcb_status", status == "UpToDate", status)?;
+    }
+    let digest = &claims.submods.container.image_digest;
+    require(
+        "image_digest",
+        policy.image_digests.contains(digest),
+        digest,
+    )?;
+    Ok(())
+}
+
 /// Verifies `token` against `policy` at time `now`, expecting it to carry `binding`.
 ///
 /// # Errors
@@ -204,40 +250,7 @@ pub fn verify(
 
     let claims: Claims = serde_json::from_slice(&decode_url(payload_b64, "payload")?)
         .map_err(|e| AttestError::Malformed(format!("claims: {e}")))?;
-    let (now_s, skew) = (seconds(now), policy.clock_skew.as_secs());
-    if claims.nbf > now_s + skew || now_s >= claims.exp + skew {
-        return Err(AttestError::TokenTime);
-    }
-    require("iss", claims.iss == policy.issuer, &claims.iss)?;
-    require("aud", claims.aud == policy.audience, &claims.aud)?;
-    require(
-        "swname",
-        claims.swname == "CONFIDENTIAL_SPACE",
-        &claims.swname,
-    )?;
-    require(
-        "dbgstat",
-        claims.dbgstat == "disabled-since-boot",
-        &claims.dbgstat,
-    )?;
-    require("secboot", claims.secboot, claims.secboot.to_string())?;
-    require(
-        "hwmodel",
-        policy.hardware.contains(&claims.hwmodel),
-        &claims.hwmodel,
-    )?;
-    let support = &claims.submods.confidential_space.support_attributes;
-    require(
-        "support_attributes",
-        !policy.require_stable || support.iter().any(|a| a == "STABLE"),
-        support.join(","),
-    )?;
-    let digest = &claims.submods.container.image_digest;
-    require(
-        "image_digest",
-        policy.image_digests.contains(digest),
-        digest,
-    )?;
+    check_claims(&claims, policy, now)?;
 
     let [client_nonce, key_hash] = binding.nonces();
     if !claims.eat_nonce.contains(&client_nonce) {

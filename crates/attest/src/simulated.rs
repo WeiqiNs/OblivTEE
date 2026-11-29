@@ -22,7 +22,7 @@ use x509_cert::serial_number::SerialNumber;
 use x509_cert::spki::{SubjectPublicKeyInfoOwned, SubjectPublicKeyInfoRef};
 use x509_cert::time::Validity;
 
-use crate::claims::{Claims, ConfidentialSpace, Container, Nonces, Submods};
+use crate::claims::{Claims, ConfidentialSpace, Container, Nonces, Submods, Tdx};
 use crate::error::AttestError;
 use crate::{Attester, GOOGLE_ISSUER};
 
@@ -43,6 +43,8 @@ pub struct ClaimOverrides {
     pub issuer: Option<String>,
     /// `iat` and `nbf`, seconds since the epoch; the token lives one hour from it.
     pub issued_at: Option<u64>,
+    /// `tdx.gcp_attester_tcb_status` on TDX tokens (default `UpToDate`).
+    pub tdx_tcb_status: Option<String>,
 }
 
 struct Profile {
@@ -217,6 +219,15 @@ impl Simulated {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         let issued = o.issued_at.unwrap_or(now);
+        let hwmodel = o.hwmodel.clone().unwrap_or_else(|| self.hwmodel.clone());
+        let tdx = (hwmodel == "GCP_INTEL_TDX").then(|| Tdx {
+            gcp_attester_tcb_status: o
+                .tdx_tcb_status
+                .clone()
+                .unwrap_or_else(|| "UpToDate".to_owned()),
+            gcp_attester_tcb_date: "2025-05-14T00:00:00Z".to_owned(),
+            tcb_evaluation_data_number: 19,
+        });
         Claims {
             iss: o.issuer.clone().unwrap_or_else(|| GOOGLE_ISSUER.to_owned()),
             aud: audience.to_owned(),
@@ -224,7 +235,7 @@ impl Simulated {
             nbf: issued,
             iat: issued,
             eat_nonce: Nonces::Many(nonces.to_vec()),
-            hwmodel: o.hwmodel.clone().unwrap_or_else(|| self.hwmodel.clone()),
+            hwmodel,
             swname: o
                 .swname
                 .clone()
@@ -249,6 +260,7 @@ impl Simulated {
                     }),
                 },
             },
+            tdx,
         }
     }
 }

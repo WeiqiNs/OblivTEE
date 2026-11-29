@@ -174,6 +174,13 @@ fn every_policy_claim_is_enforced() {
     let cases: Vec<(ClaimOverrides, &'static str)> = vec![
         (
             ClaimOverrides {
+                tdx_tcb_status: Some("OutOfDate".into()),
+                ..Default::default()
+            },
+            "tdx.gcp_attester_tcb_status",
+        ),
+        (
+            ClaimOverrides {
                 issuer: Some("https://evil.example".into()),
                 ..Default::default()
             },
@@ -237,4 +244,69 @@ fn stale_nonces_and_unbound_keys_are_refused() {
     assert_eq!(check(&replayed), Err(AttestError::Nonce));
     let other_key = token_from(&HONEST, &Binding::new([7; 32], b"attacker key"));
     assert_eq!(check(&other_key), Err(AttestError::KeyBinding));
+}
+
+/// A token Google Cloud Attestation issued to the real server in an Intel TDX Confidential Space VM, verified
+/// against Google's real root at the time it was issued; a single changed byte must break it.
+#[test]
+fn a_real_confidential_space_token_verifies_and_a_tampered_copy_does_not() {
+    let response: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/real-tdx-attestation.json")).unwrap();
+    let token = response["token"].as_str().unwrap();
+    let key = {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD
+            .decode(response["public_key"].as_str().unwrap())
+            .unwrap()
+    };
+    let payload: serde_json::Value = {
+        use base64::Engine;
+        let part = token.split('.').nth(1).unwrap();
+        serde_json::from_slice(
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(part)
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let nonce: [u8; 32] = hex::decode(payload["eat_nonce"][0].as_str().unwrap())
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let issued = UNIX_EPOCH + Duration::from_secs(payload["iat"].as_u64().unwrap() + 60);
+    let real_policy = Policy {
+        root_der: include_bytes!("fixtures/google-confidential-space-root.der").to_vec(),
+        image_digests: vec![
+            payload["submods"]["container"]["image_digest"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        ],
+        ..policy(&[])
+    };
+    let binding = Binding::new(nonce, &key);
+    let verified = verify(token, &real_policy, &binding, issued).unwrap();
+    assert_eq!(verified.claims.hwmodel, TDX);
+    assert_eq!(
+        verified.claims.tdx.unwrap().gcp_attester_tcb_status,
+        "UpToDate"
+    );
+    let mut tampered = token.to_owned();
+    let flip = tampered.len() / 2;
+    let replacement = if &tampered[flip..=flip] == "A" {
+        "B"
+    } else {
+        "A"
+    };
+    tampered.replace_range(flip..=flip, replacement);
+    assert!(verify(&tampered, &real_policy, &binding, issued).is_err());
+    assert_eq!(
+        verify(
+            token,
+            &real_policy,
+            &binding,
+            issued + Duration::from_hours(2)
+        ),
+        Err(AttestError::TokenTime)
+    );
 }

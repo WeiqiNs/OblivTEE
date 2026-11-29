@@ -119,13 +119,38 @@ which proves nothing about hardware. Tests cover forged, tampered, expired and r
 malformed chains, each policy claim, and hostile servers that present a different key, replay a token or chain to
 another root; in every refused case the tests check that no query reached the server.
 
+## On real hardware: Intel TDX in Google Cloud Confidential Space
+
+The released server image ran in an Intel TDX confidential VM. The client verified Google's real attestation token
+against Google's pinned root, checked TDX, the production image, an up-to-date TDX TCB and the exact image digest,
+then wrote and read records over HPKE; policies naming a different image, AMD SEV, or the test root were refused.
+The recorded token is a test fixture. From the client, about 51 ms away:
+
+| step | time |
+|---|---|
+| fetch a fresh token and verify it (Google issues the token on demand) | 0.77 s |
+| one verified query, steady state (a new TCP connection per query) | 107 ms p50, 111 ms p99 |
+
+The store's own work at this size is well under a millisecond, so queries cost about two network round trips; the
+oblivious part is not the bottleneck at the network's edge.
+
+## Verifiable builds (Phase 3)
+
+The server image builds reproducibly: two clean builds on this machine and one on GitHub's runner produced the same
+linux/amd64 digest, `sha256:66b763ec...`. The tag-triggered release workflow checks that, pushes the image, signs it
+keylessly with Sigstore and records SLSA build provenance in Rekor. `scripts/policy-from-sigstore.sh v0.1.0` checks
+the provenance came from this repository's release workflow on a tag and prints that digest, the one the TDX
+attestation names, for the client's policy:
+
+**source tag → reproducible build → Sigstore-logged provenance → image digest → TDX attestation → client policy.**
+
 ## Status and roadmap
 
 Done: the doubly oblivious store with a recursive position map, the attack and benchmarks (Phase 1); attestation
-verification, the HPKE server and client, with simulated and Confidential Space attesters (Phase 2). In progress:
-reproducible builds signed and logged with Sigstore (Phase 3; `Dockerfile`, `scripts/check-reproducible.sh`,
-`.github/workflows/release.yml`, `scripts/policy-from-sigstore.sh`); then real tokens and measurements on Google
-Cloud (Phase 4). Google's
+verification and the HPKE server and client (Phase 2); reproducible, Sigstore-logged releases (Phase 3); a verified
+run in an Intel TDX Confidential Space VM (Phase 4). Possible next steps: connection reuse in the client, server-side
+latency inside the VM against a non-confidential VM, AMD SEV-SNP if Confidential Space supports it, and an oblivious
+map over string keys. Google's
 documentation lists Intel TDX but no SEV-SNP hardware model for Confidential Space, so the hardware is a policy
 setting and the first cloud session confirms what is available.
 
