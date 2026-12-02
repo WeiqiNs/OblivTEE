@@ -1,5 +1,9 @@
 # Plan: OblivTEE
 
+> Historical: the plan this project was built from. Some of it changed in the building (Intel TDX instead of
+> AMD SEV-SNP, a recursive position map, a provenance-checking script instead of a client-side Rekor check); the
+> README, `docs/architecture.md` and `docs/attestation.md` describe what exists.
+
 Goal: a private record store whose host learns neither the contents nor the access pattern. Records live in a
 doubly oblivious ORAM (Path ORAM and Circuit ORAM, measured head to head) inside an attested confidential VM. A client checks, before sending a query, that it is
 talking to the exact published build running on genuine AMD SEV-SNP hardware, then sends the query end-to-end

@@ -1,6 +1,7 @@
 # Threat model
 
-OblivTEE is a record store meant to run inside a confidential VM (AMD SEV-SNP) on someone else's cloud. This file
+OblivTEE is a record store that runs inside a confidential VM (verified on Intel TDX in Google Cloud Confidential
+Space) on someone else's cloud. This file
 states what it protects, against whom, and what it does not.
 
 ## Adversary
@@ -32,8 +33,14 @@ After any integrity, storage or stash-overflow failure the store is poisoned and
   speculative execution). The code avoids secret-dependent branches and indexing and uses `subtle`'s constant-time
   selects, but the compiler and CPU are not verified to preserve that; it is a mitigation, not a guarantee.
 - **The number and timing of queries.** Each query costs the same, but the host sees how many there are and when.
+- **Anyone who can use the API.** There is no client authentication, so whoever can reach the server, the host
+  included, can read and write records through `POST /query`; and a replayed request is answered again, under the
+  same reply key and nonce, which lets the host roll a record back and recover a later reply to it. Row integrity
+  and freshness above hold for the disk, not for replayed queries. See the README's "Known limitations".
+- **Who can cut a release.** Anyone with write access to the repository can push a `v*` tag, and the release
+  workflow will build, sign and attest that commit; restricting tag creation is the repository owner's job.
 - **Denial of service.** The host can stop, delete or corrupt everything; corruption is detected, not prevented.
-- **Bugs in AMD's or Google's firmware**, and the hardware root of trust itself.
+- **Bugs in Intel's TDX module, AMD's or Google's firmware**, and the hardware root of trust itself.
 - **Simulated attestation proves nothing.** Locally the server's tokens come from a simulated attester. With real
   Confidential Space tokens, the client trusts Google Cloud Attestation to have checked the hardware evidence (the
   raw TDX or SEV-SNP report is not verified independently; see `docs/attestation.md`), and the workload image it

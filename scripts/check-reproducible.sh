@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Builds the server image twice from scratch and fails unless both builds have the same digest.
+# Builds the server image twice from scratch and fails unless both builds have the same digest. SOURCE_DATE_EPOCH
+# defaults to 0, as in the release workflow, so a reviewer's build can match the released digest; the release builds
+# with BuildKit v0.35.1 (pinned in .github/workflows/release.yml), and other BuildKit versions may differ.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}"
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}"
 digest() {
     docker buildx build --no-cache --quiet \
         --build-arg SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \

@@ -1,11 +1,11 @@
-# Attestation design (Task 0)
+# Attestation design
 
 Researched from Google's Confidential Space documentation on 2026-11-29:
 - [Attestation token claims](https://docs.cloud.google.com/confidential-computing/confidential-space/docs/reference/token-claims)
 - [Access resources not managed by Google Cloud IAM](https://docs.cloud.google.com/confidential-computing/confidential-space/docs/connect-external-resources)
 - [Confidential VM supported configurations](https://docs.cloud.google.com/confidential-computing/confidential-vm/docs/supported-configurations)
 
-Everything marked **unconfirmed** is to be checked in the first cloud session (Task 8).
+Claims first marked **unconfirmed** were checked on real hardware; see "Confirmed on real hardware" below.
 
 ## What Confidential Space attests
 
@@ -44,8 +44,8 @@ hardware evidence, and say so in the threat model.
 1. **Token type: PKI.** The client verifies the `x5c` chain against a pinned copy of Google's attestation root and
    needs no network access at verification time; recorded real tokens become self-contained test fixtures.
 2. **Hardware: a policy setting, not a constant.** The verifier accepts the `hwmodel` values listed in its policy.
-   The intended production policy is `GCP_INTEL_TDX` (the strongest documented option, with TCB claims) or SEV-SNP
-   if Task 8 finds it supported; `GCP_AMD_SEV` and `GCP_AMD_SEV_ES` lack SNP's memory-integrity protection and are
+   The production policy is `GCP_INTEL_TDX` (the strongest documented option, with TCB claims; verified on
+   hardware), with SEV-SNP to be added if Confidential Space supports it; `GCP_AMD_SEV` and `GCP_AMD_SEV_ES` lack SNP's memory-integrity protection and are
    accepted only by an explicit weaker policy.
 3. **Binding:** nonce 1 is the client's fresh 32-byte nonce; nonce 2 is SHA-256 of the server's HPKE public key,
    both hex. A token is accepted only if both appear in `eat_nonce`, so it is fresh and names the key the client

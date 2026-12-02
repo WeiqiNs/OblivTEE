@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Set up Rust
         run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
@@ -28,6 +28,9 @@ jobs:
 
       - name: Lint
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+      - name: Lint the default build (what ships in the image)
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Test
         run: cargo test --workspace

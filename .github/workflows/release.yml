@@ -20,10 +20,19 @@ jobs:
       SOURCE_DATE_EPOCH: "0"
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up Rust
+        run: rustup toolchain install stable --profile minimal
+
+      - name: Test before releasing
+        run: cargo test --workspace --all-features
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+        with:
+          # The builder decides the image digest, so it is pinned like everything else that goes into the image.
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
 
       - name: Check the build is reproducible
         run: scripts/check-reproducible.sh

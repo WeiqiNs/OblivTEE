@@ -8,9 +8,9 @@ FROM rust:1.100-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591
 ARG SOURCE_DATE_EPOCH=0
 ENV CARGO_INCREMENTAL=0 \
     CARGO_HOME=/cargo \
-    RUSTFLAGS="--remap-path-prefix=/src=/build --remap-path-prefix=/cargo=/cargo -C codegen-units=1 -C strip=symbols"
+    RUSTFLAGS="--remap-path-prefix=/src=/build -C codegen-units=1 -C strip=symbols"
 WORKDIR /src
-COPY Cargo.toml Cargo.lock clippy.toml ./
+COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 RUN cargo build --release --locked -p server --bin oblivtee-server
 

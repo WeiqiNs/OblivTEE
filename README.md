@@ -145,7 +145,7 @@ cargo build --release -p bench
     --accesses 1000 --storage file --linear-position-map --stores path-oram,circuit-oram \
     --out results/latency-linear.json
 uv run --with matplotlib python scripts/plots.py results --out figures
-scripts/check-reproducible.sh                    # two clean image builds, same digest
+scripts/check-reproducible.sh                    # two clean image builds, same digest (SOURCE_DATE_EPOCH=0, as released)
 ```
 
 ## Known limitations
@@ -159,8 +159,8 @@ scripts/check-reproducible.sh                    # two clean image builds, same 
 
 ## Next
 
-Client authentication and replay protection (above), enclave latency against a non-confidential VM, AMD SEV-SNP if Confidential Space
-supports it, and an oblivious map over string keys.
+Client authentication and replay protection (above), enclave latency against a non-confidential VM, AMD SEV-SNP if
+Confidential Space supports it, and an oblivious map over string keys.
 
 ## Prior work
 
