@@ -44,26 +44,29 @@ whose popularity order the attacker knows. Mean of three seeds:
 |---|---|
 | encrypted records at fixed rows | **100%** (the row is the record) |
 | encrypted records at a secret random permutation | **44.8%** (41.2 to 48.4%), by matching row frequency to popularity |
-| doubly oblivious Path ORAM | **0.12%** |
-| doubly oblivious Circuit ORAM | **0.12%** |
+| doubly oblivious ORAM (Path or Circuit) | **0.12%**, against 0.10% for a uniform guess and 13.3% for always guessing the most popular record |
+
+The attacker reads each query's access-path leaf, which comes from the position-map remap the two schemes share, so
+Path and Circuit ORAM give the same number by construction; this attack tests the remap, not the evictions (those
+are covered by the in-VM trace tests).
 
 ## Cost
 
 ![Latency per access](figures/latency.png)
 
 Per access, file-backed storage, mean of 1,000 timed accesses after 1,000 warm-up accesses, on an AMD Ryzen 7
-9800X3D:
+9800X3D. The baseline writes every record once before timing, so each read decrypts:
 
 | records | block | Path ORAM | Circuit ORAM | encrypted baseline |
 |---|---|---|---|---|
-| 1,024 | 64 B | 100 µs | 48 µs | 2.0 µs |
-| 1,024 | 4 KiB | 820 µs | 417 µs | 3.8 µs |
-| 1,048,576 | 64 B | 422 µs | 183 µs | 2.5 µs |
-| 1,048,576 | 4 KiB | 1.77 ms | 1.08 ms | 4.4 µs |
+| 1,024 | 64 B | 103 µs | 48 µs | 1.2 µs |
+| 1,024 | 4 KiB | 899 µs | 360 µs | 3.7 µs |
+| 1,048,576 | 64 B | 438 µs | 183 µs | 1.5 µs |
+| 1,048,576 | 4 KiB | 1.96 ms | 959 µs | 23 µs (a 4 GiB file: page-cache bound, 15 to 23 µs across runs) |
 
-- **Circuit ORAM is about twice as fast as Path ORAM at every size**, though it touches three paths per access to
+- **Circuit ORAM is 1.7 to 2.6 times as fast as Path ORAM at every size**, though it touches three paths per access to
   Path ORAM's one: its eviction moves at most one block per level, while Path ORAM's doubly oblivious eviction needs
-  three oblivious sorts. Its stash stays empty or nearly so.
+  three oblivious sorts.
 - **The position map is recursive above 4,096 records**, which makes a million-record access up to 8× faster than a
   linear scan. Details, the crossover and a time breakdown are in
   [`docs/architecture.md`](docs/architecture.md#measurements).
@@ -84,11 +87,11 @@ The store's own work at this size is well under a millisecond, so a query costs 
 
 ## Verifiable builds
 
-Two clean builds on a workstation and one on GitHub's runner produced the same linux/amd64 digest,
-`sha256:66b763ec...`. The tag-triggered [release workflow](.github/workflows/release.yml) checks that, pushes the
-image, signs it keylessly with Sigstore and records SLSA build provenance in Rekor.
-`scripts/policy-from-sigstore.sh v0.1.0` verifies that provenance came from this repository's release workflow on a
-tag, and prints the digest the TDX attestation names, for the client's policy.
+For the v0.1.0 tag, two clean builds on a workstation and one on GitHub's runner produced the same linux/amd64 digest,
+`sha256:66b763ec...` (each later commit that changes the server has its own digest). The tag-triggered [release
+workflow](.github/workflows/release.yml) checks that, pushes the image, signs it keylessly with Sigstore and records
+SLSA build provenance in Rekor. `scripts/policy-from-sigstore.sh v0.1.0` verifies that provenance came from this
+repository's release workflow on a tag, and prints the digest the TDX attestation names, for the client's policy.
 
 ## Design
 
@@ -138,6 +141,9 @@ cargo build --release -p bench
 ./target/release/oblivtee-bench attack --blocks 1024 --queries 20000 --seeds 1,2,3 --out results/attack.json
 ./target/release/oblivtee-bench latency --log-sizes 10,12,14,16,18,20 --block-sizes 64,1024,4096 \
     --accesses 1000 --storage file --out results/latency.json
+./target/release/oblivtee-bench latency --log-sizes 14,16,18,20 --block-sizes 64,1024,4096 \
+    --accesses 1000 --storage file --linear-position-map --stores path-oram,circuit-oram \
+    --out results/latency-linear.json
 uv run --with matplotlib python scripts/plots.py results --out figures
 scripts/check-reproducible.sh                    # two clean image builds, same digest
 ```

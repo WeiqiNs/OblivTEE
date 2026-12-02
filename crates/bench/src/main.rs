@@ -76,15 +76,15 @@ enum Command {
         /// Where rows live.
         #[arg(long, value_enum, default_value_t = Backend::File)]
         storage: Backend,
-        /// Directory for file storage.
+        /// Directory for file storage; each run uses, then removes, its own fresh subdirectory.
         #[arg(long, default_value = "target/bench-storage")]
         dir: PathBuf,
         /// Force the linear position map at every size (default: recursive above 4096 records).
         #[arg(long)]
         linear_position_map: bool,
         /// Only these stores (default: all).
-        #[arg(long, value_delimiter = ',')]
-        stores: Vec<String>,
+        #[arg(long, value_enum, value_delimiter = ',')]
+        stores: Vec<StoreKind>,
         /// Output JSON file.
         #[arg(long)]
         out: PathBuf,
@@ -166,6 +166,15 @@ fn time_store(
     accesses: u64,
 ) -> Result<LatencyResult, String> {
     let num_blocks = store.num_blocks();
+    if matches!(kind, StoreKind::Encrypted | StoreKind::Permuted) {
+        // Write every record once so the baseline decrypts on every read, as it would in steady state; a row never
+        // written is skipped without decryption, which would understate the baseline on large, fresh stores.
+        for id in 0..num_blocks {
+            let _ = store
+                .access(id, Op::Write(vec![1; block_size]))
+                .context("prefill")?;
+        }
+    }
     let mut rng = StdRng::seed_from_u64(11);
     let mut run = |store: &mut Box<dyn RecordStore>| -> Result<(), String> {
         for _ in 0..accesses {
@@ -241,12 +250,13 @@ fn run(cli: Cli) -> Result<(), String> {
             stores,
             out,
         } => {
+            let dir = dir.join(format!("run-{}", std::process::id()));
             std::fs::create_dir_all(&dir).context("creating the storage directory")?;
             let mut results = Vec::new();
             for &log_size in &log_sizes {
                 for &block_size in &block_sizes {
                     for kind in StoreKind::ALL {
-                        if !stores.is_empty() && !stores.iter().any(|s| s == &format!("{kind:?}")) {
+                        if !stores.is_empty() && !stores.contains(&kind) {
                             continue;
                         }
                         let num_blocks = 1u64 << log_size;

@@ -117,10 +117,10 @@ def latency(results: list[dict], out: Path) -> None:
         ax.set_xlabel("records")
     axes[0].set_ylabel("microseconds per access")
     handles, labels = axes[0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="lower center", ncol=3, frameon=False, bbox_to_anchor=(0.5, -0.16))
+    fig.legend(handles, labels, loc="lower center", ncol=3, frameon=False, bbox_to_anchor=(0.5, -0.24))
     fig.suptitle(
-        f"Obliviousness costs {min(ratios):,.0f} to {max(ratios):,.0f}× an encrypted lookup, "
-        "still under 2 ms at a million records",
+        f"Circuit ORAM costs {min(ratios):,.0f} to {max(ratios):,.0f}× an encrypted lookup "
+        f"(Path ORAM more), {max(r['mean_us'] for r in results if r['store'] == 'CircuitOram') / 1000:.1f} ms at most",
         x=0.02,
         y=1.03,
         ha="left",

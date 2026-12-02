@@ -17,7 +17,7 @@ use crate::baseline::{EncryptedStore, Layout};
 use crate::workload::Zipf;
 
 /// The stores compared.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, clap::ValueEnum)]
 pub enum StoreKind {
     /// Encrypted records at fixed, public rows.
     Encrypted,
@@ -132,6 +132,9 @@ pub struct AttackResult {
 ///
 /// # Errors
 /// Invalid sizes or a store failure.
+///
+/// # Panics
+/// If the trace does not split into exactly one observed location per query.
 pub fn attack(
     kind: StoreKind,
     num_blocks: u64,
@@ -154,6 +157,13 @@ pub fn attack(
         truth.push(id);
     }
     let observed = locations(&target.log.take(), target.observe);
+    // A trace that no longer splits into one location per query would push accuracy toward chance for the wrong
+    // reason, so refuse it rather than report it.
+    assert_eq!(
+        observed.len(),
+        truth.len(),
+        "the trace does not align with the queries"
+    );
     let guesses = if kind == StoreKind::Encrypted {
         observed
     } else {

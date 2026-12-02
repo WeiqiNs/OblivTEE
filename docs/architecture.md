@@ -127,22 +127,28 @@ These override the sections above where they differ.
 
 ## Measurements
 
-Local benchmarks (`results/`, `scripts/plots.py`), file-backed storage, AMD Ryzen 7 9800X3D.
+Local benchmarks (`results/`, `scripts/plots.py`), file-backed storage, AMD Ryzen 7 9800X3D. The file is sparse and
+never synced, so storage time is page-cache time. Above 4,096 records the recursive position map's inner ORAMs live in
+memory: their time counts as in-VM work and their bytes are not in the storage counts. The encrypted baseline writes
+every record once before timing, so each read decrypts.
 
-**Recursive position map.** Above 4,096 records the position map lives in a smaller ORAM of the same scheme, 64
-leaves per block, recursively. Scanning a linear map on every access dominated at a million records (about 1.5 ms
-for either scheme); the recursive map cuts a million-record access with 64-byte blocks from 1,486 to 422 µs for Path
-ORAM (3.5×) and from 1,497 to 183 µs for Circuit ORAM (8.2×). Below about 65,000 records the extra small ORAM
-accesses cost Path ORAM up to 1.5×; Circuit ORAM gains from about 16,000 records with 1 KiB blocks. Never-written map
-entries yield a fresh random leaf, so a record's first access reads a random path like every other (tested).
+**Recursive position map.** Above 4,096 records the position map lives in a smaller ORAM of the same scheme, 64 leaves
+per block, recursively. Scanning a linear map on every access dominated at a million records (1.4 to 1.5 ms for either
+scheme); the recursive map cuts a million-record access with 64-byte blocks from 1,409 to 438 µs for Path ORAM (3.2×)
+and from 1,504 to 183 µs for Circuit ORAM (8.2×). Below about 65,000 records the extra small ORAM accesses cost Path
+ORAM up to 1.5×; Circuit ORAM gains from about 16,000 records with 4 KiB blocks and at every block size from about
+65,000. Never-written map entries yield a fresh random leaf, so a record's first access reads a random path like every
+other (tested).
 
 ![Linear against recursive position map](../figures/position_map.png)
 
-**Where the time goes.** At a million records Path ORAM's time is almost all in-VM oblivious work (its three oblivious
+**Where the time goes.** At a million records about 90% of Path ORAM's time is in-VM oblivious work (its three oblivious
 sorts); Circuit ORAM spends far less there and, touching three paths per access, moves about 2.3 times the bytes, so
 storage I/O becomes about half its time with 4 KiB blocks. On a real cloud disk that share grows.
 
 ![Storage I/O against in-VM work](../figures/breakdown.png)
 
-**Stash.** Peak stash occupancy: Circuit ORAM 0 at its default 3 slots per bucket (1 even at 2 slots); Path ORAM 3 to
-10 with 4 slots per bucket.
+**Stash.** Peak stash occupancy over the 2,000 accesses of each benchmark run: Circuit ORAM 0 at its default 3 slots
+per bucket, Path ORAM 3 to 10 with 4 slots per bucket. Only the runs with 1,024 and 4,096 records touch a large share
+of the store (about 86% and 39% of records); at larger sizes the tree stays mostly empty, so those peaks say little
+about a full store. On a full store, the model tests hold the stash to at most 6 over 1,500 accesses to 64 records.
