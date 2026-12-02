@@ -15,7 +15,7 @@ checks before any state changes, metrics recorded where events happen, and a sma
 | `server` | 2 | the HTTP service inside the VM: store + attester + HPKE key | `oram`, `attest`, `protocol` |
 | `client` | 2 | verify-then-query library and CLI | `attest`, `protocol` |
 
-Phase 1 creates only `oram` and `bench`; later crates are added when their phase starts, not stubbed early.
+Crates were added as each was needed, not stubbed early.
 
 ## `oram` modules
 
@@ -111,7 +111,7 @@ These override the sections above where they differ.
    (truncating), so a store cannot be reopened with reset versions.
 8. **Requests are normalised.** `access(id, Op)` turns `Op` into (`is_write: Choice`, block) at entry, with an
    all-zero block for reads, and returns the previous value; an id never written reads as all zeros (no `Option`).
-   Phase 2's wire format pads every request to the same size.
+   The wire format (`protocol`) pads every request to the same size.
 9. **Lazy initialisation.** No tree is built up front: version 0 means never written, and decodes as an all-dummy
    bucket without decryption (the version is public). `FileStorage` uses a sparse file. Every access still reads
    and writes full paths, so the host trace is unchanged.
@@ -123,3 +123,25 @@ These override the sections above where they differ.
     trait. Only the in-VM probe sits behind the `trace` feature, which `bench` never enables.
 12. **Failures poison the store.** After `StashOverflow`, `Integrity` or `Storage`, every later call returns
     `OramError::Poisoned`. Model tests also check that no id is ever held twice across tree and stash.
+
+## Measurements
+
+Local benchmarks (`results/`, `scripts/plots.py`), file-backed storage, AMD Ryzen 7 9800X3D.
+
+**Recursive position map.** Above 4,096 records the position map lives in a smaller ORAM of the same scheme, 64
+leaves per block, recursively. Scanning a linear map on every access dominated at a million records (about 1.5 ms
+for either scheme); the recursive map cuts a million-record access with 64-byte blocks from 1,486 to 422 µs for Path
+ORAM (3.5×) and from 1,497 to 183 µs for Circuit ORAM (8.2×). Below about 65,000 records the extra small ORAM
+accesses cost Path ORAM up to 1.5×; Circuit ORAM gains from about 16,000 records with 1 KiB blocks. Never-written map
+entries yield a fresh random leaf, so a record's first access reads a random path like every other (tested).
+
+![Linear against recursive position map](../figures/position_map.png)
+
+**Where the time goes.** At a million records Path ORAM's time is almost all in-VM oblivious work (its three oblivious
+sorts); Circuit ORAM spends far less there and, touching three paths per access, moves about 2.3 times the bytes, so
+storage I/O becomes about half its time with 4 KiB blocks. On a real cloud disk that share grows.
+
+![Storage I/O against in-VM work](../figures/breakdown.png)
+
+**Stash.** Peak stash occupancy: Circuit ORAM 0 at its default 3 slots per bucket (1 even at 2 slots); Path ORAM 3 to
+10 with 4 slots per bucket.

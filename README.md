@@ -1,20 +1,44 @@
 # OblivTEE
 
+[![CI](https://github.com/WeiqiNs/OblivTEE/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/WeiqiNs/OblivTEE/actions/workflows/ci.yml)
+[![Release](https://github.com/WeiqiNs/OblivTEE/actions/workflows/release.yml/badge.svg)](https://github.com/WeiqiNs/OblivTEE/actions/workflows/release.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
 A record store whose host learns neither what is stored nor which record each query touches. Records live in a
-**doubly oblivious ORAM** (Path ORAM and Circuit ORAM, measured head to head) meant to run inside an AMD SEV-SNP
-confidential VM.
+**doubly oblivious ORAM** (Path ORAM and Circuit ORAM, measured head to head) inside an **attested confidential VM**;
+it has run, verified end to end, on **Intel TDX in Google Cloud Confidential Space**.
 
-Encryption hides contents, and a confidential VM hides memory contents, but neither hides the **access pattern**:
-the cloud host still sees which rows of the VM's disk, and which pages of its memory, each query touches. Those
-patterns are enough to recover queries. ORAM hides them on disk; making the ORAM's own bookkeeping oblivious hides
-them in the VM's memory too.
+Encryption hides contents and a confidential VM hides memory contents, but neither hides the **access pattern**: the
+cloud host still sees which disk rows and memory pages each query touches, and that is enough to recover the queries.
+ORAM hides the pattern on disk; making the ORAM's own bookkeeping oblivious hides it in the VM's memory too.
 
-## Result: what the host learns from the storage trace
+- **The attack:** from the storage trace alone, a host identifies 100% of queries against encrypted records, 44.8%
+  with a secret permutation, and 0.12% against either ORAM (chance is 0.10%).
+- **Real hardware:** the client verified Google's attestation token from an Intel TDX VM (hardware, debug state, TDX
+  firmware level, exact image digest) before sending a query, then queried over end-to-end encryption.
+- **Verifiable builds:** the server image builds bit for bit reproducibly, and its provenance is signed and logged
+  with Sigstore, so the attested digest traces back to a tagged commit.
+
+```mermaid
+flowchart LR
+    A[tagged source] --> B[reproducible build]
+    B --> C[Sigstore-logged provenance]
+    C --> D[image digest]
+    D --> E[TDX attestation by Google]
+    E --> F[client policy check]
+    F --> G[HPKE query to the attested key]
+    G --> H[doubly oblivious ORAM]
+```
+
+**Status: research prototype.** Not independently audited. Resistance to side channels below page granularity
+(cache lines, timing) is a mitigation, not a guarantee; see [`THREAT_MODEL.md`](THREAT_MODEL.md).
+
+## What the host learns from the storage trace
 
 ![Queries identified from the storage trace](figures/attack.png)
 
 A host watches the rows touched while 20,000 queries run against 1,024 records. Queries follow a Zipf distribution
-(a few records are asked for far more than the rest) whose popularity order the attacker knows. Mean of three seeds:
+whose popularity order the attacker knows. Mean of three seeds:
 
 | store | queries the host identifies |
 |---|---|
@@ -23,16 +47,12 @@ A host watches the rows touched while 20,000 queries run against 1,024 records. 
 | doubly oblivious Path ORAM | **0.12%** |
 | doubly oblivious Circuit ORAM | **0.12%** |
 
-Against both ORAMs the same attacker does no better than chance over 1,024 records, and far worse than ignoring
-the trace and always guessing the most popular record (13.3%). Encryption, and even a secret permutation, do not
-hide what is being looked up.
-
 ## Cost
 
 ![Latency per access](figures/latency.png)
 
 Per access, file-backed storage, mean of 1,000 timed accesses after 1,000 warm-up accesses, on an AMD Ryzen 7
-9800X3D (not yet inside a confidential VM):
+9800X3D:
 
 | records | block | Path ORAM | Circuit ORAM | encrypted baseline |
 |---|---|---|---|---|
@@ -41,72 +61,68 @@ Per access, file-backed storage, mean of 1,000 timed accesses after 1,000 warm-u
 | 1,048,576 | 64 B | 422 µs | 183 µs | 2.5 µs |
 | 1,048,576 | 4 KiB | 1.77 ms | 1.08 ms | 4.4 µs |
 
-- **Circuit ORAM is about twice as fast as Path ORAM at every size**, although it reads and writes three paths per
-  access to Path ORAM's one. Its eviction moves at most one block per level and makes two cheap metadata passes;
-  Path ORAM's doubly oblivious eviction needs three oblivious sorts over the stash, the path and one filler per slot.
-- **Circuit ORAM's stash stays empty or nearly so** (peak 0 at the default 3 slots per bucket, peak 1 even at 2);
-  Path ORAM's peaked at 3 to 10 with 4 slots per bucket.
-- **The position map is recursive above 4,096 records.** Scanning a linear map on every access dominated at a
-  million records (about 1.5 ms for either scheme); keeping it in a smaller ORAM of the same scheme, 64 leaves per
-  block, cuts a million-record access with 64-byte blocks from 1,486 to 422 µs (Path ORAM, 3.5x) and from 1,497 to
-  183 µs (Circuit ORAM, 8.2x). Below about 65,000 records the extra small ORAM accesses cost Path ORAM up to 1.5x;
-  Circuit ORAM gains from about 16,000 records with 1 KiB blocks. Never-written map entries yield a fresh random leaf,
-  so a record's first access reads a random path like every other (tested).
-- Circuit ORAM moves about 2.3 times the bytes per access (three paths), which matters more once storage is a real
-  cloud disk.
+- **Circuit ORAM is about twice as fast as Path ORAM at every size**, though it touches three paths per access to
+  Path ORAM's one: its eviction moves at most one block per level, while Path ORAM's doubly oblivious eviction needs
+  three oblivious sorts. Its stash stays empty or nearly so.
+- **The position map is recursive above 4,096 records**, which makes a million-record access up to 8× faster than a
+  linear scan. Details, the crossover and a time breakdown are in
+  [`docs/architecture.md`](docs/architecture.md#measurements).
 
-![Position map: linear vs recursive](figures/position_map.png)
+## On real hardware: Intel TDX in Google Cloud Confidential Space
 
-![Where the time goes](figures/breakdown.png)
+The released image ran in a TDX confidential VM. The client checked Google's token against Google's pinned root:
+TDX, the production image, an up-to-date TDX TCB and the exact reproducible image digest. It then wrote and read
+records over HPKE. Policies naming another image, AMD SEV or a test root were refused, and the recorded token is a
+test fixture. From the client, about 51 ms away:
+
+| step | time |
+|---|---|
+| fetch a fresh token and verify it (Google issues it on demand) | 0.77 s |
+| one verified query, steady state (a new TCP connection per query) | 107 ms p50, 111 ms p99 |
+
+The store's own work at this size is well under a millisecond, so a query costs about two network round trips.
+
+## Verifiable builds
+
+Two clean builds on a workstation and one on GitHub's runner produced the same linux/amd64 digest,
+`sha256:66b763ec...`. The tag-triggered [release workflow](.github/workflows/release.yml) checks that, pushes the
+image, signs it keylessly with Sigstore and records SLSA build provenance in Rekor.
+`scripts/policy-from-sigstore.sh v0.1.0` verifies that provenance came from this repository's release workflow on a
+tag, and prints the digest the TDX attestation names, for the client's policy.
+
+## Design
+
+- **`oram`:** one access engine and two eviction schemes; the stash, position map and eviction touch memory in a fixed
+  pattern through an index-free `Secret` array, and buckets are sealed with AES-256-GCM under (bucket, version)
+  nonces that also detect rollback ([`docs/architecture.md`](docs/architecture.md)).
+- **`attest`:** verifies Confidential Space PKI tokens offline against a pinned root; a simulated attester issues
+  tokens in the same format for local runs ([`docs/attestation.md`](docs/attestation.md)).
+- **`protocol`, `server`, `client`:** the client verifies the token, which binds its fresh nonce and the server's HPKE
+  key, before sending anything; queries and replies are fixed-size, so reads look like writes.
+- **`bench`:** the baselines, the access-pattern attack and the benchmarks.
 
 ## What is tested
 
-The `oram` crate's tests run against both schemes through one generic suite:
-- **Correctness:** 1,500 random reads and writes against a hash-map model; no block is ever held twice.
-- **Host trace:** access-path leaves are uniform (chi-square), consecutive leaves independent, even when one record
-  is queried over and over; Circuit ORAM's eviction paths do not depend on the workload.
-- **In-VM trace:** with the `trace` feature, every access to the position map, stash, working path and eviction
-  arrays is recorded; two different workloads produce **identical** traces.
-- **Integrity:** tampered, moved and replayed rows are rejected, and the store is poisoned afterwards.
-- **Overflow:** a too-small stash is detected and poisons the store.
-
-`THREAT_MODEL.md` states what is and is not protected (cache-line side channels, query timing and denial of service
-are not). `docs/architecture.md` describes the design, modelled on
-[OblivLib](https://github.com/WeiqiNs/OblivLib).
+The `oram` tests run against both schemes through one generic suite: correctness against a model, no block held
+twice, uniform and independent access paths (also when one record is queried repeatedly), **identical in-VM memory
+traces** for different workloads, tamper and rollback detection, and overflow. The attestation tests refuse forged,
+tampered, expired and replayed tokens, untrusted chains and every policy claim, and accept the real TDX token; the
+end-to-end tests run hostile servers and check that no query ever reaches them.
 
 ## Usage
 
 ```rust
-use oram::{CircuitOram, Op};
+use oram::{CircuitOram, Op, OramError};
 
-let mut store = CircuitOram::in_memory(1024, 64)?;
-store.access(7, Op::Write(vec![1; 64]))?;
-assert_eq!(store.access(7, Op::Read)?, vec![1; 64]);
-# Ok::<(), oram::OramError>(())
+fn main() -> Result<(), OramError> {
+    let mut store = CircuitOram::in_memory(1024, 64)?;
+    store.access(7, Op::Write(vec![1; 64]))?;
+    assert_eq!(store.access(7, Op::Read)?, vec![1; 64]);
+    Ok(())
+}
 ```
 
-## Reproducing
-
-```sh
-cargo test --workspace                          # both schemes, host-trace tests
-cargo test -p oram --features trace             # adds the in-VM trace tests
-cargo build --release -p bench
-./target/release/oblivtee-bench attack --blocks 1024 --queries 20000 --seeds 1,2,3 --out results/attack.json
-./target/release/oblivtee-bench latency --log-sizes 10,12,14,16,18,20 --block-sizes 64,1024,4096 \
-    --accesses 1000 --storage file --out results/latency.json
-./target/release/oblivtee-bench latency --log-sizes 14,16,18,20 --block-sizes 64,1024,4096 --accesses 1000 \
-    --storage file --linear-position-map --stores PathOram,CircuitOram --out results/latency-linear.json
-uv run --with matplotlib python scripts/plots.py results --out figures
-```
-
-## Verify before you query (Phase 2)
-
-A client never sends a query to a server it has not verified. `GET /attestation?nonce=...` returns the server's
-HPKE public key and a Confidential Space attestation token (`docs/attestation.md`); the client checks the token's
-certificate chain against a pinned root, its RS256 signature, the hardware, debug state, image digest and audience,
-and that the token carries both its own fresh nonce and the hash of the presented key. Only then does it seal
-fixed-size queries to that key (RFC 9180 HPKE: X25519, HKDF-SHA256, ChaCha20-Poly1305); replies come back sealed
-under a key exported from the same context.
+Server and client, locally with the simulated attester:
 
 ```sh
 cargo run --release -p server -- --listen 127.0.0.1:8080 --blocks 1024 --block-size 64
@@ -114,45 +130,22 @@ cargo run --release -p client -- --image-digest sha256:0000000000000000000000000
     --block-size 64 write 42 "hello"
 ```
 
-Locally the server uses a **simulated attester**: tokens in exactly the Confidential Space format under a test root,
-which proves nothing about hardware. Tests cover forged, tampered, expired and replayed tokens, untrusted and
-malformed chains, each policy claim, and hostile servers that present a different key, replay a token or chain to
-another root; in every refused case the tests check that no query reached the server.
+## Reproducing
 
-## On real hardware: Intel TDX in Google Cloud Confidential Space
+```sh
+cargo test --workspace --all-features            # every test, including in-VM traces and the simulated attester
+cargo build --release -p bench
+./target/release/oblivtee-bench attack --blocks 1024 --queries 20000 --seeds 1,2,3 --out results/attack.json
+./target/release/oblivtee-bench latency --log-sizes 10,12,14,16,18,20 --block-sizes 64,1024,4096 \
+    --accesses 1000 --storage file --out results/latency.json
+uv run --with matplotlib python scripts/plots.py results --out figures
+scripts/check-reproducible.sh                    # two clean image builds, same digest
+```
 
-The released server image ran in an Intel TDX confidential VM. The client verified Google's real attestation token
-against Google's pinned root, checked TDX, the production image, an up-to-date TDX TCB and the exact image digest,
-then wrote and read records over HPKE; policies naming a different image, AMD SEV, or the test root were refused.
-The recorded token is a test fixture. From the client, about 51 ms away:
+## Next
 
-| step | time |
-|---|---|
-| fetch a fresh token and verify it (Google issues the token on demand) | 0.77 s |
-| one verified query, steady state (a new TCP connection per query) | 107 ms p50, 111 ms p99 |
-
-The store's own work at this size is well under a millisecond, so queries cost about two network round trips; the
-oblivious part is not the bottleneck at the network's edge.
-
-## Verifiable builds (Phase 3)
-
-The server image builds reproducibly: two clean builds on this machine and one on GitHub's runner produced the same
-linux/amd64 digest, `sha256:66b763ec...`. The tag-triggered release workflow checks that, pushes the image, signs it
-keylessly with Sigstore and records SLSA build provenance in Rekor. `scripts/policy-from-sigstore.sh v0.1.0` checks
-the provenance came from this repository's release workflow on a tag and prints that digest, the one the TDX
-attestation names, for the client's policy:
-
-**source tag → reproducible build → Sigstore-logged provenance → image digest → TDX attestation → client policy.**
-
-## Status and roadmap
-
-Done: the doubly oblivious store with a recursive position map, the attack and benchmarks (Phase 1); attestation
-verification and the HPKE server and client (Phase 2); reproducible, Sigstore-logged releases (Phase 3); a verified
-run in an Intel TDX Confidential Space VM (Phase 4). Possible next steps: connection reuse in the client, server-side
-latency inside the VM against a non-confidential VM, AMD SEV-SNP if Confidential Space supports it, and an oblivious
-map over string keys. Google's
-documentation lists Intel TDX but no SEV-SNP hardware model for Confidential Space, so the hardware is a policy
-setting and the first cloud session confirms what is available.
+Connection reuse in the client, enclave latency against a non-confidential VM, AMD SEV-SNP if Confidential Space
+supports it, and an oblivious map over string keys.
 
 ## Prior work
 

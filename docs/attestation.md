@@ -52,7 +52,7 @@ hardware evidence, and say so in the threat model.
    will encrypt to.
 4. **Required claims:** `iss` as above, `aud` equal to the policy's audience, `swname = CONFIDENTIAL_SPACE`,
    `dbgstat = disabled-since-boot`, `secboot = true`, `support_attributes` containing `STABLE`, `image_digest` in the
-   policy's allowed set (Phase 3 fills it from the transparency log), and `nbf <= now < exp` with a small skew.
+   policy's allowed set (filled from the release's Sigstore provenance, `scripts/policy-from-sigstore.sh`), and `nbf <= now < exp` with a small skew.
 5. **Simulation:** the `Simulated` attester issues tokens with the same format: an RS256 JWT with a three-certificate
    `x5c` chain under a test root. The same verifier code checks simulated and real tokens; only the pinned root
    differs.

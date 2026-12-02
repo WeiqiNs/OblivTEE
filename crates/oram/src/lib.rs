@@ -61,3 +61,8 @@ impl<E: Eviction, S: Storage> RecordStore for Oram<E, S> {
         Oram::metrics(self)
     }
 }
+
+/// The README's Rust examples, compiled and run as doc tests so they cannot drift from the API.
+#[cfg(doctest)]
+#[doc = include_str!("../../../README.md")]
+struct ReadmeDoctests;
