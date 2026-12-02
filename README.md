@@ -78,7 +78,7 @@ test fixture. From the client, about 51 ms away:
 | step | time |
 |---|---|
 | fetch a fresh token and verify it (Google issues it on demand) | 0.77 s |
-| one verified query, steady state (a new TCP connection per query) | 107 ms p50, 111 ms p99 |
+| one verified query, steady state (measured with a new TCP connection per query; the client now reuses connections) | 107 ms p50, 111 ms p99 |
 
 The store's own work at this size is well under a millisecond, so a query costs about two network round trips.
 
@@ -142,9 +142,18 @@ uv run --with matplotlib python scripts/plots.py results --out figures
 scripts/check-reproducible.sh                    # two clean image builds, same digest
 ```
 
+## Known limitations
+
+- **No client authentication.** Anyone who can reach the server, the host included, can fetch its public key and
+  send valid queries. The store hides contents and access patterns from someone who watches the disk and the wire,
+  not from someone who uses the API.
+- **No replay protection.** The reply key is derived from the request alone and seals under a fixed nonce, so a
+  replayed request makes the server reuse that key and nonce: the host can recover a later reply to it and roll the
+  record back. A random reply nonce plus a cache of seen requests would close this.
+
 ## Next
 
-Connection reuse in the client, enclave latency against a non-confidential VM, AMD SEV-SNP if Confidential Space
+Client authentication and replay protection (above), enclave latency against a non-confidential VM, AMD SEV-SNP if Confidential Space
 supports it, and an oblivious map over string keys.
 
 ## Prior work

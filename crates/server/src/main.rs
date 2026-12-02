@@ -1,5 +1,6 @@
-//! `oblivtee-server`: serves an oblivious store. Until the Confidential Space attester exists (Phase 4), it runs with
-//! the simulated attester and writes that attester's test root where a local client can pin it.
+//! `oblivtee-server`: serves an oblivious store. With `--attester confidential-space` it fetches tokens from the
+//! Confidential Space launcher; with the simulated attester it writes that attester's test root where a local client
+//! can pin it.
 
 use std::path::PathBuf;
 use std::sync::Arc;

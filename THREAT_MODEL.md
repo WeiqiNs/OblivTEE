@@ -21,7 +21,7 @@ The cloud host and operator, fully malicious. They:
 | Which record a query touched (VM memory) | Doubly oblivious engine: the position map, stash and eviction touch the same addresses in the same order whatever the query | `in_vm_traces_are_identical_for_both_schemes` (the `trace` feature records every in-VM access by region and index) |
 | Read versus write | One code path for both; the write is a constant-time select | the same in-VM trace test mixes reads and writes |
 | Talking to the attested code | The client verifies the token (chain to a pinned root, RS256, hardware, debug state, an up-to-date TDX TCB, image digest, audience) and that it carries the client's fresh nonce and the hash of the server's HPKE key, before sending anything | `crates/attest/tests/verify.rs`, `crates/client/tests/end_to_end.rs` (hostile servers; no query reaches them) |
-| Query confidentiality in transit | HPKE (X25519, HKDF-SHA256, ChaCha20-Poly1305) to the attested key; fixed-size requests and replies, reads padded like writes | `protocol` unit tests |
+| Query confidentiality in transit | HPKE (X25519, HKDF-SHA256, ChaCha20-Poly1305) to the attested key; fixed-size requests and replies, reads padded like writes; refused queries cost one real access. Not yet: replay protection and client authentication (README, Known limitations) | `protocol` and `server` unit tests |
 | Integrity and freshness of rows | GCM authentication with (bucket index, version) as nonce and associated data; versions kept in the VM | `moved_replayed_or_altered_rows_fail_authentication`, `tampering_is_detected_in_either_scheme` |
 
 After any integrity, storage or stash-overflow failure the store is poisoned and refuses further queries.

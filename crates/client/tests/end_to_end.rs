@@ -16,7 +16,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use client::{ClientError, Session};
 use oram::{CircuitOram, Op};
-use protocol::{AttestationResponse, ServerKey};
+use protocol::{AttestationResponse, ProtocolError, ServerKey};
 use server::{AppState, router};
 
 const DIGEST: &str = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
@@ -121,7 +121,7 @@ fn an_honest_server_is_verified_then_queried_end_to_end() {
     assert_eq!(session.access(9, &Op::Read).unwrap(), vec![5; BLOCK]);
     assert!(matches!(
         session.access(64, &Op::Read),
-        Err(ClientError::Protocol(_))
+        Err(ClientError::Protocol(ProtocolError::Refused))
     ));
     assert_eq!(queries.load(Ordering::SeqCst), 3);
 }

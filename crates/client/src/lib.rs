@@ -29,9 +29,10 @@ fn http(error: impl std::fmt::Display) -> ClientError {
     ClientError::Http(error.to_string())
 }
 
-/// A verified connection to one server.
+/// A verified connection to one server. Requests reuse the session's connections (one HTTP agent per session).
 #[derive(Debug)]
 pub struct Session {
+    agent: ureq::Agent,
     base_url: String,
     public_key: Vec<u8>,
     block_size: usize,
@@ -51,7 +52,9 @@ impl Session {
     ) -> Result<Self, ClientError> {
         let mut nonce = [0u8; 32];
         rand::rng().fill_bytes(&mut nonce);
-        let body = ureq::get(format!("{base_url}/attestation"))
+        let agent = ureq::Agent::new_with_defaults();
+        let body = agent
+            .get(format!("{base_url}/attestation"))
             .query("nonce", hex::encode(nonce))
             .call()
             .map_err(http)?
@@ -67,6 +70,7 @@ impl Session {
             SystemTime::now(),
         )?;
         Ok(Self {
+            agent,
             base_url: base_url.to_owned(),
             public_key,
             block_size,
@@ -87,7 +91,9 @@ impl Session {
     pub fn access(&self, id: u64, op: &Op) -> Result<Vec<u8>, ClientError> {
         let request = encode_request(id, op, self.block_size)?;
         let (wire, reply_key) = seal_request(&self.public_key, &request)?;
-        let sealed = ureq::post(format!("{}/query", self.base_url))
+        let sealed = self
+            .agent
+            .post(format!("{}/query", self.base_url))
             .send(&wire[..])
             .map_err(http)?
             .into_body()

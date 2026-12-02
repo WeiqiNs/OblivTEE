@@ -89,7 +89,8 @@ impl ResponseKey {
         ResponseAead::new(&self.0.into())
     }
 
-    /// Seals the reply; each key seals exactly one message, so a fixed nonce is safe.
+    /// Seals the reply under a fixed nonce. The key is derived from the request's HPKE context, so it is unique per
+    /// request only while requests are not replayed; see the README's "Known limitations".
     ///
     /// # Errors
     /// Never in practice ([`ProtocolError::Decrypt`] if the AEAD refuses).
@@ -207,9 +208,13 @@ pub fn decode_request(bytes: &[u8], block_size: usize) -> Result<(u64, Op), Prot
     if bytes.len() != 9 + block_size {
         return Err(ProtocolError::Malformed);
     }
-    let (&tag, rest) = bytes.split_first().ok_or(ProtocolError::Malformed)?;
+    let Some((&tag, rest)) = bytes.split_first() else {
+        return Err(ProtocolError::Malformed);
+    };
     let (id, data) = rest.split_at(8);
-    let id = u64::from_le_bytes(id.try_into().map_err(|_| ProtocolError::Malformed)?);
+    let mut word = [0u8; 8];
+    word.copy_from_slice(id);
+    let id = u64::from_le_bytes(word);
     match tag {
         0 => Ok((id, Op::Read)),
         1 => Ok((id, Op::Write(data.to_vec()))),
@@ -271,6 +276,14 @@ mod tests {
             open_request(&ServerKey::generate(), &wire).err(),
             Some(ProtocolError::Decrypt)
         );
+        let (other_wire, other_client_key) = seal_request(&server.public_key(), &request).unwrap();
+        let (_, other_server_key) = open_request(&server, &other_wire).unwrap();
+        let other_reply = other_server_key.seal(&encode_reply(None, 4)).unwrap();
+        assert_eq!(
+            client_key.open(&other_reply).err(),
+            Some(ProtocolError::Decrypt)
+        );
+        assert!(other_client_key.open(&other_reply).is_ok());
     }
 
     #[test]
@@ -290,5 +303,29 @@ mod tests {
             decode_reply(&encode_reply(None, 16), 16),
             Err(ProtocolError::Refused)
         );
+    }
+
+    #[test]
+    fn requests_of_the_wrong_shape_are_refused() {
+        assert_eq!(
+            encode_request(1, &Op::Write(vec![1; 3]), 4),
+            Err(ProtocolError::Malformed)
+        );
+        assert_eq!(
+            decode_request(&encode_request(9, &Op::Read, 4).unwrap(), 4).unwrap(),
+            (9, Op::Read)
+        );
+        assert_eq!(decode_request(&[0; 12], 4), Err(ProtocolError::Malformed));
+        let mut bad_tag = encode_request(1, &Op::Read, 4).unwrap();
+        bad_tag[0] = 2;
+        assert_eq!(decode_request(&bad_tag, 4), Err(ProtocolError::Malformed));
+    }
+
+    #[test]
+    fn replies_of_the_wrong_length_are_refused() {
+        assert_eq!(encode_reply(Some(&[1, 2, 3]), 4), encode_reply(None, 4));
+        assert_eq!(decode_reply(&[0; 4], 4), Err(ProtocolError::Malformed));
+        assert_eq!(decode_reply(&[1; 4], 4), Err(ProtocolError::Malformed));
+        assert_eq!(decode_reply(&[0; 6], 4), Err(ProtocolError::Malformed));
     }
 }
