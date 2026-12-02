@@ -29,6 +29,15 @@ pub enum OramError {
     /// More blocks were left over after eviction than the stash holds.
     #[error("the stash overflowed")]
     StashOverflow,
+    /// A bucket was malformed or outside the tree. [`crate::cipher::BucketCipher`] changes nothing when it refuses one;
+    /// inside a store it means an internal bug mid-access, so it is a failure and poisons the store.
+    #[error("cannot seal bucket {}: {reason}", .bucket.0)]
+    BadBucket {
+        /// The bucket.
+        bucket: BucketIndex,
+        /// What was wrong.
+        reason: &'static str,
+    },
     /// A bucket failed authentication: the host altered, moved or replayed it.
     #[error("bucket {} failed authentication", .0.0)]
     Integrity(BucketIndex),
@@ -45,7 +54,10 @@ impl OramError {
     #[must_use]
     pub fn is_failure(&self) -> bool {
         match self {
-            Self::StashOverflow | Self::Integrity(_) | Self::Storage(_) => true,
+            Self::StashOverflow
+            | Self::Integrity(_)
+            | Self::Storage(_)
+            | Self::BadBucket { .. } => true,
             Self::Config(_)
             | Self::IdOutOfRange { .. }
             | Self::WrongBlockSize { .. }

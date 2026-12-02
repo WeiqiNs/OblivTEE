@@ -45,7 +45,22 @@ impl OramConfig {
                 "block_size, bucket_size and stash_capacity must be positive".into(),
             ));
         }
+        let row_len = params
+            .block_size
+            .checked_add(16)
+            .and_then(|slot| slot.checked_mul(params.bucket_size))
+            .and_then(|bucket| bucket.checked_add(16));
+        let stash_slots = params.stash_capacity.checked_add(1);
         let depth = params.num_blocks.next_power_of_two().trailing_zeros();
+        let num_buckets = (1u64 << (depth + 1)) - 1;
+        let storage = row_len
+            .and_then(|len| u64::try_from(len).ok())
+            .and_then(|len| len.checked_mul(num_buckets));
+        if storage.is_none() || stash_slots.is_none() {
+            return Err(OramError::Config(
+                "block_size, bucket_size or stash_capacity is too large".into(),
+            ));
+        }
         let linear_position_map = params.num_blocks <= LINEAR_POSITION_MAP_MAX;
         Ok(Self {
             params,
@@ -142,6 +157,38 @@ mod tests {
             (3, 8, 15, 16)
         );
         assert_eq!(OramConfig::new(params(1)).unwrap().depth(), 0);
+    }
+
+    #[test]
+    fn rejects_sizes_whose_rows_or_storage_would_overflow() {
+        assert!(
+            OramConfig::new(OramParams {
+                block_size: usize::MAX - 8,
+                ..params(4)
+            })
+            .is_err()
+        );
+        assert!(
+            OramConfig::new(OramParams {
+                bucket_size: usize::MAX / 2,
+                ..params(4)
+            })
+            .is_err()
+        );
+        assert!(
+            OramConfig::new(OramParams {
+                stash_capacity: usize::MAX,
+                ..params(4)
+            })
+            .is_err()
+        );
+        assert!(
+            OramConfig::new(OramParams {
+                block_size: 1 << 40,
+                ..params(MAX_BLOCKS)
+            })
+            .is_err()
+        );
     }
 
     #[test]

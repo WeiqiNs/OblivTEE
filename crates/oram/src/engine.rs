@@ -123,12 +123,17 @@ fn write_path<S: Storage>(
 ) -> Result<()> {
     let buckets = tree::path(config.depth(), leaf);
     let slots = path.into_inner();
-    debug_assert_eq!(slots.len(), config.path_slots());
+    if slots.len() != config.path_slots() {
+        return Err(OramError::BadBucket {
+            bucket: tree::BucketIndex(0),
+            reason: "a path holds exactly Z (depth + 1) slots",
+        });
+    }
     let rows: Vec<_> = buckets
         .into_iter()
         .zip(slots.chunks(config.bucket_size()))
-        .map(|(b, s)| (b, cipher.seal(b, s)))
-        .collect();
+        .map(|(b, s)| cipher.seal(b, s).map(|row| (b, row)))
+        .collect::<Result<_>>()?;
     metrics.rows_written += rows.len() as u64;
     metrics.bytes_written += rows.iter().map(|(_, row)| row.len() as u64).sum::<u64>();
     let start = Instant::now();

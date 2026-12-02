@@ -98,7 +98,7 @@ impl<S: Storage> RecordStore for EncryptedStore<S> {
         if let Op::Write(data) = op {
             slot.data = data;
         }
-        let sealed = self.cipher.seal(bucket, &slots);
+        let sealed = self.cipher.seal(bucket, &slots)?;
         let len = sealed.len() as u64;
         let write_start = Instant::now();
         self.storage.write(&[(bucket, sealed)])?;

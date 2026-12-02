@@ -24,11 +24,3 @@ pub struct Metrics {
     /// The most blocks the stash held after any eviction.
     pub max_stash: usize,
 }
-
-impl Metrics {
-    /// Wall time spent in the VM: sealing, opening and the oblivious work.
-    #[must_use]
-    pub fn in_vm_time(&self) -> Duration {
-        self.total_time.saturating_sub(self.storage_time)
-    }
-}

@@ -21,11 +21,11 @@ Crates were added as each was needed, not stubbed early.
 
 | module | owns (the decision no other module knows) |
 |---|---|
-| `oblivious` | how memory is touched without leaking: `cmov`/`cswap` on integers and blocks, `scan_select`, `scan_update`, `bitonic_sort_by_key` (oblivious sort over slots), all through one `touch(index)` probe that the `trace` feature records |
-| `config` | `OramConfig` (built by `OramConfig::builder()...build()?`, frozen afterwards): `num_blocks`, `block_size`, `bucket_size` (Z), `stash_capacity`, scheme; derived `depth`, `num_leaves`, `num_buckets`. Invalid combinations are rejected at `build`, so a config that exists is valid |
+| `oblivious` | how memory is touched without leaking: `select`/`cmov_bytes`/`cswap_bytes`, the index-free `Secret<T>` array (full scans, public ranges, adjacent pairs) and `bitonic_sort_by_key` (oblivious sort for any length), all through one `touch(region, index)` probe that the `trace` feature records |
+| `config` | `OramConfig::new(OramParams { num_blocks, block_size, bucket_size, stash_capacity })`, frozen afterwards; derived `depth`, `num_leaves`, `num_buckets`. Zero, oversized and overflowing sizes are rejected, so a config that exists is valid. In-VM memory grows with the tree (8 bytes of version per bucket) |
 | `tree` | leaf and bucket geometry: `path(leaf) -> [BucketIndex; depth + 1]`, `deepest_common_level(leaf_a, leaf_b)`, reverse-lexicographic eviction order. Pure functions, no I/O |
-| `block` | `Block` (fixed `block_size` bytes) and `Slot { id, leaf, data }` with the dummy encoding (`id = DUMMY`); fixed-width row layout of a bucket |
-| `cipher` | `BucketCipher`: encode a bucket's Z slots into one row and seal it with AES-256-GCM, fresh random nonce per write, AAD = (bucket index, version). Keeps a per-bucket version counter in the VM, so the host can neither move a bucket nor serve a stale one (rollback) without failing authentication. The only module that knows the row format |
+| `block` | `Slot { id, leaf, data }` (fixed `block_size` bytes of data) with the dummy encoding (`id = DUMMY`); fixed-width row layout of a bucket |
+| `cipher` | `BucketCipher`: encode a bucket's Z slots into one row and seal it with AES-256-GCM under nonce and AAD = (bucket index, version), unique by construction; buckets outside the tree or malformed are refused. Keeps a per-bucket version counter in the VM, so the host can neither move a bucket nor serve a stale one (rollback) without failing authentication. The only module that knows the row format |
 | `storage` | the untrusted host: `trait Storage { fn read(&mut self, buckets: &[BucketIndex]) -> Result<Vec<Row>>; fn write(&mut self, rows: &[(BucketIndex, Row)]) -> Result<()>; }`, with `MemStorage`, `FileStorage` (rows on disk: what the cloud host sees), and `Traced<S>` (records the host-visible trace for tests and the attack) |
 | `stash` | fixed-capacity stash of slots, every operation a full oblivious scan; overflow is an error |
 | `posmap` | position map: `get_and_set(id, new_leaf) -> old_leaf`; a linear oblivious scan up to 4,096 blocks, a recursive ORAM of the same scheme above (see Measurements) |

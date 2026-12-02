@@ -1,5 +1,6 @@
 //! Tree geometry: a complete binary tree of `depth + 1` levels (the root is level 0, leaves are level `depth`),
 //! buckets numbered in heap order. Pure functions of public values; nothing here touches secret data.
+#![deny(clippy::indexing_slicing)]
 
 /// A bucket's position in heap order: the root is 0, the children of `i` are `2i + 1` and `2i + 2`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -39,6 +40,7 @@ pub fn reverse_lexicographic_leaf(depth: u32, count: u64) -> u64 {
 }
 
 #[cfg(test)]
+#[expect(clippy::indexing_slicing, reason = "tests index fixed-size fixtures")]
 mod tests {
     use super::*;
 

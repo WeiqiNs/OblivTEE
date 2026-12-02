@@ -5,6 +5,7 @@
 //! moved to another bucket or replayed from an older version fails authentication. Versions live only in the VM and
 //! are indexed by bucket index, which is public (it is the host-visible path), so this array is the one deliberately
 //! non-oblivious index. Version 0 means "never written": such a row decodes as an empty bucket without decryption.
+#![deny(clippy::indexing_slicing)]
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -56,28 +57,32 @@ impl BucketCipher {
         self.bucket_size * Slot::encoded_len(self.block_size) + TAG_LEN
     }
 
-    fn version(&self, bucket: BucketIndex) -> u64 {
+    fn version(&self, bucket: BucketIndex) -> Result<u64> {
         usize::try_from(bucket.0)
             .ok()
             .and_then(|i| self.versions.get(i))
             .copied()
-            .unwrap_or(0)
+            .ok_or(OramError::BadBucket {
+                bucket,
+                reason: "the bucket is outside the tree",
+            })
     }
 
     fn nonce_and_aad(bucket: BucketIndex, version: u64) -> ([u8; 12], [u8; 12]) {
         let mut bytes = [0u8; 12];
-        let index = u32::try_from(bucket.0).unwrap_or(u32::MAX);
-        bytes[..4].copy_from_slice(&index.to_le_bytes());
-        bytes[4..].copy_from_slice(&version.to_le_bytes());
+        let (index, rest) = bytes.split_at_mut(4);
+        index.copy_from_slice(&u32::try_from(bucket.0).unwrap_or(u32::MAX).to_le_bytes());
+        rest.copy_from_slice(&version.to_le_bytes());
         (bytes, bytes)
     }
 
     /// Decodes the slots of `bucket` from `row`.
     ///
     /// # Errors
-    /// [`OramError::Integrity`] if the row does not authenticate as the bucket's current version.
+    /// [`OramError::Integrity`] if the row does not authenticate as the bucket's current version;
+    /// [`OramError::BadBucket`] if the bucket is outside the tree.
     pub fn open(&self, bucket: BucketIndex, row: &[u8]) -> Result<Vec<Slot>> {
-        let version = self.version(bucket);
+        let version = self.version(bucket)?;
         if version == 0 {
             return Ok(vec![Slot::dummy(self.block_size); self.bucket_size]);
         }
@@ -100,34 +105,41 @@ impl BucketCipher {
 
     /// Seals `slots` as the next version of `bucket`.
     ///
+    /// # Errors
+    /// [`OramError::BadBucket`] if `slots` is not exactly Z slots of `block_size` bytes or `bucket` is outside the
+    /// tree; nothing changes.
+    ///
     /// # Panics
-    /// If `slots` is not exactly one bucket (an internal bug) or the bucket is outside the tree.
-    #[must_use]
+    /// Never in practice: AES-GCM encryption of an in-memory buffer cannot fail.
     #[expect(
         clippy::expect_used,
-        reason = "both expects are invariants: buckets come from tree::path, and AES-GCM on a Vec cannot fail"
+        reason = "AES-GCM encryption of an in-memory buffer cannot fail"
     )]
-    pub fn seal(&mut self, bucket: BucketIndex, slots: &[Slot]) -> Row {
-        assert_eq!(
-            slots.len(),
-            self.bucket_size,
-            "a bucket has exactly Z slots"
-        );
-        let version = {
-            let index = usize::try_from(bucket.0).unwrap_or(usize::MAX);
-            let cell = self
-                .versions
-                .get_mut(index)
-                .expect("sealed buckets are inside the tree");
-            *cell += 1;
-            *cell
-        };
+    pub fn seal(&mut self, bucket: BucketIndex, slots: &[Slot]) -> Result<Row> {
+        if slots.len() != self.bucket_size
+            || slots.iter().any(|slot| slot.data.len() != self.block_size)
+        {
+            return Err(OramError::BadBucket {
+                bucket,
+                reason: "a bucket holds exactly Z slots of block_size bytes",
+            });
+        }
+        let cell = usize::try_from(bucket.0)
+            .ok()
+            .and_then(|index| self.versions.get_mut(index))
+            .ok_or(OramError::BadBucket {
+                bucket,
+                reason: "the bucket is outside the tree",
+            })?;
+        *cell += 1;
+        let version = *cell;
         let mut plain = Vec::with_capacity(self.row_len());
         for slot in slots {
             slot.encode_into(&mut plain);
         }
         let (nonce, aad) = Self::nonce_and_aad(bucket, version);
-        self.aead
+        Ok(self
+            .aead
             .encrypt(
                 &Nonce::from(nonce),
                 Payload {
@@ -135,11 +147,12 @@ impl BucketCipher {
                     aad: &aad,
                 },
             )
-            .expect("AES-GCM encryption of an in-memory buffer cannot fail")
+            .expect("AES-GCM encryption of an in-memory buffer cannot fail"))
     }
 }
 
 #[cfg(test)]
+#[expect(clippy::indexing_slicing, reason = "tests index fixed-size fixtures")]
 mod tests {
     use super::*;
     use crate::config::OramParams;
@@ -175,7 +188,7 @@ mod tests {
             cipher.open(BucketIndex(0), &[0; 8]).unwrap(),
             vec![Slot::dummy(3); 2]
         );
-        let row = cipher.seal(BucketIndex(0), &slots(9));
+        let row = cipher.seal(BucketIndex(0), &slots(9)).unwrap();
         assert_eq!(row.len(), cipher.row_len());
         assert_eq!(cipher.open(BucketIndex(0), &row).unwrap(), slots(9));
     }
@@ -183,9 +196,9 @@ mod tests {
     #[test]
     fn moved_replayed_or_altered_rows_fail_authentication() {
         let mut cipher = cipher();
-        let old = cipher.seal(BucketIndex(1), &slots(1));
-        let new = cipher.seal(BucketIndex(1), &slots(2));
-        let _ = cipher.seal(BucketIndex(2), &slots(3));
+        let old = cipher.seal(BucketIndex(1), &slots(1)).unwrap();
+        let new = cipher.seal(BucketIndex(1), &slots(2)).unwrap();
+        let _ = cipher.seal(BucketIndex(2), &slots(3)).unwrap();
         assert!(matches!(
             cipher.open(BucketIndex(1), &old),
             Err(OramError::Integrity(_))
@@ -201,5 +214,42 @@ mod tests {
             Err(OramError::Integrity(_))
         ));
         assert_eq!(cipher.open(BucketIndex(1), &new).unwrap(), slots(2));
+    }
+
+    #[test]
+    fn a_row_moved_to_another_bucket_at_the_same_version_fails_authentication() {
+        // Both buckets are at version 1, so only the bucket index in the nonce and AAD tells the rows apart.
+        let mut cipher = cipher();
+        let first = cipher.seal(BucketIndex(1), &slots(1)).unwrap();
+        let second = cipher.seal(BucketIndex(2), &slots(2)).unwrap();
+        assert!(matches!(
+            cipher.open(BucketIndex(2), &first),
+            Err(OramError::Integrity(_))
+        ));
+        assert!(matches!(
+            cipher.open(BucketIndex(1), &second),
+            Err(OramError::Integrity(_))
+        ));
+    }
+
+    #[test]
+    fn malformed_or_out_of_range_buckets_are_refused_without_changing_state() {
+        let mut cipher = cipher();
+        let row = cipher.seal(BucketIndex(0), &slots(4)).unwrap();
+        let mut short = slots(5);
+        short.pop();
+        let mut wrong_width = slots(5);
+        wrong_width[0].data.push(0);
+        for (bucket, bad) in [
+            (BucketIndex(0), short),
+            (BucketIndex(0), wrong_width),
+            (BucketIndex(1_000), slots(5)),
+        ] {
+            assert!(matches!(
+                cipher.seal(bucket, &bad),
+                Err(OramError::BadBucket { .. })
+            ));
+        }
+        assert_eq!(cipher.open(BucketIndex(0), &row).unwrap(), slots(4));
     }
 }

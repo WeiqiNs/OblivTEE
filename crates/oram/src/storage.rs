@@ -44,16 +44,17 @@ impl MemStorage {
     }
 }
 
-fn slot_of(rows_len: usize, bucket: BucketIndex) -> std::io::Result<usize> {
-    usize::try_from(bucket.0)
-        .ok()
-        .filter(|&i| i < rows_len)
-        .ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "bucket index out of range",
-            )
-        })
+fn invalid(message: &'static str) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidInput, message)
+}
+
+/// Refuses a row that is not exactly `row_len` bytes, so it can never spill into a neighbouring row.
+fn check_len(row: &[u8], row_len: usize) -> std::io::Result<()> {
+    if row.len() == row_len {
+        Ok(())
+    } else {
+        Err(invalid("row length does not match the store"))
+    }
 }
 
 impl Storage for MemStorage {
@@ -61,23 +62,23 @@ impl Storage for MemStorage {
         buckets
             .iter()
             .map(|&bucket| {
-                let index = slot_of(self.rows.len(), bucket)?;
-                Ok(self
-                    .rows
-                    .get(index)
-                    .cloned()
-                    .flatten()
-                    .unwrap_or_else(|| vec![0; self.row_len]))
+                let cell = usize::try_from(bucket.0)
+                    .ok()
+                    .and_then(|index| self.rows.get(index))
+                    .ok_or_else(|| invalid("bucket index out of range"))?;
+                Ok(cell.clone().unwrap_or_else(|| vec![0; self.row_len]))
             })
             .collect()
     }
 
     fn write(&mut self, rows: &[(BucketIndex, Row)]) -> std::io::Result<()> {
         for (bucket, row) in rows {
-            let index = slot_of(self.rows.len(), *bucket)?;
-            if let Some(cell) = self.rows.get_mut(index) {
-                *cell = Some(row.clone());
-            }
+            check_len(row, self.row_len)?;
+            let cell = usize::try_from(bucket.0)
+                .ok()
+                .and_then(|index| self.rows.get_mut(index))
+                .ok_or_else(|| invalid("bucket index out of range"))?;
+            *cell = Some(row.clone());
         }
         Ok(())
     }
@@ -141,6 +142,7 @@ impl Storage for FileStorage {
 
     fn write(&mut self, rows: &[(BucketIndex, Row)]) -> std::io::Result<()> {
         for (bucket, row) in rows {
+            check_len(row, self.row_len)?;
             self.file.write_all_at(row, self.offset(*bucket)?)?;
         }
         Ok(())

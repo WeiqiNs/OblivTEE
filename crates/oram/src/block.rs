@@ -1,5 +1,6 @@
 //! Slots and their fixed-width encoding. A slot is a block id, the leaf it is mapped to, and `block_size` bytes;
 //! an empty slot carries the id [`DUMMY`]. Every slot of a store has the same width, so rows reveal nothing.
+#![deny(clippy::indexing_slicing)]
 
 use subtle::{Choice, ConditionallySelectable};
 

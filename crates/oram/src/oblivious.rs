@@ -3,6 +3,7 @@
 //!
 //! Every element access goes through [`touch`], which the `trace` feature records so tests can compare the
 //! in-VM access trace of two different secret inputs.
+#![deny(clippy::indexing_slicing)]
 
 use subtle::{Choice, ConditionallySelectable, ConstantTimeEq, ConstantTimeGreater};
 
@@ -179,13 +180,14 @@ pub fn bitonic_sort_by_key<T>(
         touch(region, i);
         touch(region, j);
         let (left, right) = items.split_at_mut(j);
-        let (a, b) = (&mut left[i], &mut right[0]);
-        let out_of_order = if ascending {
-            gt(key(a), key(b))
-        } else {
-            gt(key(b), key(a))
-        };
-        swap(out_of_order, a, b);
+        if let (Some(a), Some(b)) = (left.get_mut(i), right.first_mut()) {
+            let out_of_order = if ascending {
+                gt(key(a), key(b))
+            } else {
+                gt(key(b), key(a))
+            };
+            swap(out_of_order, a, b);
+        }
     };
     sort(items, 0, items.len(), true, &mut compare);
 }
