@@ -1,8 +1,8 @@
 # OblivTEE
 
 A record store whose host learns neither what is stored nor which record each query touches. Records live in a
-**doubly oblivious ORAM** (Path ORAM and Circuit ORAM, measured head to head) meant to run inside an AMD SEV-SNP
-confidential VM.
+**doubly oblivious ORAM** (Path ORAM and Circuit ORAM, measured head to head) inside an **attested confidential VM**;
+it has run, verified end to end, on **Intel TDX in Google Cloud Confidential Space**.
 
 Encryption hides contents, and a confidential VM hides memory contents, but neither hides the **access pattern**:
 the cloud host still sees which rows of the VM's disk, and which pages of its memory, each query touches. Those
