@@ -101,7 +101,11 @@ impl Eviction for PathEviction {
         Ok(())
     }
 
-    fn evict<S: Storage>(&mut self, ctx: &mut EvictCtx<'_, S>) -> Result<()> {
+    fn evict<S: Storage>(
+        &mut self,
+        ctx: &mut EvictCtx<'_, S>,
+        access_path: Secret<Slot>,
+    ) -> Result<()> {
         let config = *ctx.config;
         let (depth, z) = (u64::from(config.depth()), config.bucket_size() as u64);
         let path_slots = config.path_slots() as u64;
@@ -114,7 +118,7 @@ impl Eviction for PathEviction {
             Secret::new(Vec::new(), Region::Stash),
         )
         .into_inner();
-        let path = ctx.take_access_path().into_inner();
+        let path = access_path.into_inner();
         let mut items: Vec<Item> = stash
             .into_iter()
             .chain(path)

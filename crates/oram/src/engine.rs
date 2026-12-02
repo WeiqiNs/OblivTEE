@@ -31,9 +31,15 @@ pub enum Op {
     Write(Vec<u8>),
 }
 
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for crate::PathEviction {}
+    impl Sealed for crate::CircuitEviction {}
+}
+
 /// How a scheme writes blocks back to the tree. Implemented by [`crate::PathEviction`] and
-/// [`crate::CircuitEviction`].
-pub trait Eviction: Default {
+/// [`crate::CircuitEviction`]; sealed, because an eviction needs the engine's crate-private stash and path I/O.
+pub trait Eviction: sealed::Sealed + Default {
     /// Paths each access reads and writes, access path first.
     const PATHS_PER_ACCESS: usize;
 
@@ -49,32 +55,28 @@ pub trait Eviction: Default {
     /// [`OramError::Config`] if the config cannot work with this scheme.
     fn check(config: &OramConfig) -> Result<()>;
 
-    /// Writes the access path held in `ctx` back, and performs the scheme's eviction.
+    /// Writes `access_path` (root bucket first, Z slots per level) back, and performs the scheme's eviction.
     ///
     /// # Errors
     /// Storage or integrity failures.
-    fn evict<S: Storage>(&mut self, ctx: &mut EvictCtx<'_, S>) -> Result<()>;
+    fn evict<S: Storage>(
+        &mut self,
+        ctx: &mut EvictCtx<'_, S>,
+        access_path: Secret<Slot>,
+    ) -> Result<()>;
 }
 
-/// What an eviction may use: the stash, the held access path, and path I/O.
+/// What an eviction may use: the stash, the access leaf, and path I/O.
 pub struct EvictCtx<'a, S> {
     pub(crate) config: &'a OramConfig,
     pub(crate) stash: &'a mut Stash,
     pub(crate) access_leaf: u64,
-    access_path: Option<Secret<Slot>>,
     cipher: &'a mut BucketCipher,
     storage: &'a mut S,
     metrics: &'a mut Metrics,
 }
 
 impl<S: Storage> EvictCtx<'_, S> {
-    /// Takes the held access path (root bucket first, Z slots per level). Each eviction takes it exactly once.
-    pub(crate) fn take_access_path(&mut self) -> Secret<Slot> {
-        self.access_path
-            .take()
-            .unwrap_or_else(|| Secret::new(Vec::new(), Region::Path))
-    }
-
     pub(crate) fn read_path(&mut self, leaf: u64) -> Result<Secret<Slot>> {
         read_path(self.config, self.cipher, self.storage, self.metrics, leaf)
     }
@@ -302,12 +304,11 @@ impl<E: Eviction, S: Storage> Oram<E, S> {
             config: &self.config,
             stash: &mut self.stash,
             access_leaf: old_leaf,
-            access_path: Some(path),
             cipher: &mut self.cipher,
             storage: &mut self.storage,
             metrics: &mut self.metrics,
         };
-        self.eviction.evict(&mut ctx)?;
+        self.eviction.evict(&mut ctx, path)?;
         let occupancy = self.stash.occupancy();
         if occupancy > self.stash.capacity() {
             return Err(OramError::StashOverflow);
@@ -338,7 +339,6 @@ impl<E: Eviction, S: Storage> Oram<E, S> {
         }
         found.extend(
             self.stash
-                .clone()
                 .slots_mut()
                 .clone()
                 .into_inner()

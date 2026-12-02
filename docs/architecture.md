@@ -28,7 +28,7 @@ Crates were added as each was needed, not stubbed early.
 | `cipher` | `BucketCipher`: encode a bucket's Z slots into one row and seal it with AES-256-GCM, fresh random nonce per write, AAD = (bucket index, version). Keeps a per-bucket version counter in the VM, so the host can neither move a bucket nor serve a stale one (rollback) without failing authentication. The only module that knows the row format |
 | `storage` | the untrusted host: `trait Storage { fn read(&mut self, buckets: &[BucketIndex]) -> Result<Vec<Row>>; fn write(&mut self, rows: &[(BucketIndex, Row)]) -> Result<()>; }`, with `MemStorage`, `FileStorage` (rows on disk: what the cloud host sees), and `Traced<S>` (records the host-visible trace for tests and the attack) |
 | `stash` | fixed-capacity stash of slots, every operation a full oblivious scan; overflow is an error |
-| `posmap` | linear-scan position map: `get_and_set(id, new_leaf) -> old_leaf`, one full oblivious scan |
+| `posmap` | position map: `get_and_set(id, new_leaf) -> old_leaf`; a linear oblivious scan up to 4,096 blocks, a recursive ORAM of the same scheme above (see Measurements) |
 | `engine` | `Oram<E: Eviction>`: the one access template (contract check, position-map lookup and remap, read the path into the working set, oblivious find-and-update, then `E::evict`, write back). Owns posmap, stash, cipher, storage, rng, metrics |
 | `path_oram` | `PathEviction`: decide each block's target slot from metadata only (deepest legal level, then slot assignment by oblivious scans), then route the data once with an oblivious sort on target slot |
 | `circuit_oram` | `CircuitEviction`: Circuit ORAM's two metadata passes (`prepare_deepest`, `prepare_target`) and one data pass holding at most one block, on two reverse-lexicographic paths per access |
@@ -78,7 +78,7 @@ These override the sections above where they differ.
 
 1. **Access template.** The engine owns only: contract check, normalising the request, position-map remap, reading
    the access path into the working set, oblivious extract of the block from working set and stash, the update, and
-   inserting the block into the stash. `Eviction::evict(&mut self, ctx)` receives the still-held access path and owns
+   inserting the block into the stash. `Eviction::evict(&mut self, ctx, access_path)` receives the access path by value and owns
    every write-back: Path ORAM places stash and path blocks back onto that path; Circuit ORAM writes that path back
    (the block now removed), then reads, evicts into and writes its two reverse-lexicographic paths, keeping its own
    eviction counter. `evict` takes no leaf argument.
@@ -91,7 +91,7 @@ These override the sections above where they differ.
    blocks with no room stay in the stash. (c) Key every placed block `2 * slot`, every filler `2 * slot + 1`,
    stash-bound blocks after all slots, empties last; sort. (d) One pass marks each filler that follows a block of the
    same slot as surplus. (e) Re-key (slots, then stash-bound, then surplus and empties) and sort again: the first
-   `Z(L+1)` items are the path in slot order, the next `S` the new stash. Overflow is detected only after the whole
+   `Z(L+1)` items are the path in slot order, the next `S + 1` the new stash (the stash holds one slot beyond its capacity for the accessed block). Overflow is detected only after the whole
    fixed pattern runs. The sort network is the arbitrary-length bitonic sort in `oblivious` (already tested on every
    length to 69).
 4. **Secret arrays have no indexing.** `oblivious::Secret<T>` wraps every secret-indexed array (stash, position map,
@@ -115,9 +115,10 @@ These override the sections above where they differ.
 9. **Lazy initialisation.** No tree is built up front: version 0 means never written, and decodes as an all-dummy
    bucket without decryption (the version is public). `FileStorage` uses a sparse file. Every access still reads
    and writes full paths, so the host trace is unchanged.
-10. **Config.** `OramConfig` has no `scheme` field. Each `Eviction` validates its own `bucket_size` and
-    `stash_capacity` and supplies defaults (Path ORAM Z = 4; Circuit ORAM Z = 3 or 2) through
-    `Oram::<E>::with_defaults(num_blocks, block_size)`.
+10. **Config.** `OramConfig` has no `scheme` field. `OramConfig::new` validates every field; each `Eviction`'s
+    `check` adds its own constraint (both schemes need at least 2 slots per bucket) and `E::params(num_blocks,
+    block_size)` supplies its defaults (Path ORAM Z = 4, stash 64; Circuit ORAM Z = 3, stash 32), used by
+    `Oram::<E, _>::in_memory`. The `Eviction` trait is sealed.
 11. **Seams.** `RecordStore` is the workload seam (benchmarks drive every store through it). The attack consumes
     `Traced`'s log, a cloneable handle; `Traced` is always compiled, and baselines store through the same `Storage`
     trait. Only the in-VM probe sits behind the `trace` feature, which `bench` never enables.

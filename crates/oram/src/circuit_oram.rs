@@ -55,9 +55,12 @@ impl Eviction for CircuitEviction {
         Ok(())
     }
 
-    fn evict<S: Storage>(&mut self, ctx: &mut EvictCtx<'_, S>) -> Result<()> {
-        let path = ctx.take_access_path();
-        ctx.write_path(ctx.access_leaf, path)?;
+    fn evict<S: Storage>(
+        &mut self,
+        ctx: &mut EvictCtx<'_, S>,
+        access_path: Secret<Slot>,
+    ) -> Result<()> {
+        ctx.write_path(ctx.access_leaf, access_path)?;
         for _ in 0..EVICTIONS {
             let leaf = reverse_lexicographic_leaf(ctx.config.depth(), self.count);
             self.count = self.count.wrapping_add(1);

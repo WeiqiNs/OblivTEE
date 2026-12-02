@@ -57,13 +57,26 @@ fn matches_a_model_and_never_holds_a_block_twice<E: Eviction>() {
         };
         assert_eq!(got, expected, "step {step}, id {id}");
     }
-    let blocks = oram.debug_blocks().unwrap();
-    let mut ids: Vec<u64> = blocks.iter().map(|slot| slot.id).collect();
+    assert_no_block_held_twice(&mut oram);
+    // Measured peaks are 2 (Path ORAM) and 0 (Circuit ORAM); a weakened eviction leaves far more behind.
+    assert!(
+        oram.metrics().max_stash <= 6,
+        "stash peaked at {}",
+        oram.metrics().max_stash
+    );
+}
+
+fn assert_no_block_held_twice<E: Eviction>(oram: &mut Oram<E, MemStorage>) {
+    let mut ids: Vec<u64> = oram
+        .debug_blocks()
+        .unwrap()
+        .iter()
+        .map(|slot| slot.id)
+        .collect();
     ids.sort_unstable();
     let before = ids.len();
     ids.dedup();
     assert_eq!(ids.len(), before, "a block is held twice");
-    assert!(oram.metrics().max_stash <= oram.config().stash_capacity());
 }
 
 #[test]
@@ -205,7 +218,7 @@ fn in_vm_trace_is_identical_across_workloads<E: Eviction>() {
         let (mut oram, _) = traced::<E>(32, seed);
         let _ = oram::oblivious::take_trace();
         for (i, id) in ids.into_iter().enumerate() {
-            let op = if i % 2 == 0 {
+            let op = if (i + seed as usize).is_multiple_of(2) {
                 Op::Read
             } else {
                 Op::Write(block(id))
@@ -367,6 +380,7 @@ fn recursive_store_matches_a_model<E: Eviction>() {
         };
         assert_eq!(got, expected, "step {step}, id {id}");
     }
+    assert_no_block_held_twice(&mut oram);
 }
 
 #[test]
@@ -405,7 +419,7 @@ fn recursive_in_vm_trace_is_identical<E: Eviction>() {
         let (mut oram, _) = traced::<E>(RECURSIVE_BLOCKS, seed);
         let _ = oram::oblivious::take_trace();
         for (i, id) in ids.into_iter().enumerate() {
-            let op = if i % 2 == 0 {
+            let op = if (i + seed as usize).is_multiple_of(2) {
                 Op::Read
             } else {
                 Op::Write(block(id))
@@ -425,4 +439,19 @@ fn recursive_in_vm_trace_is_identical<E: Eviction>() {
 fn recursive_in_vm_traces_are_identical_for_both_schemes() {
     recursive_in_vm_trace_is_identical::<PathEviction>();
     recursive_in_vm_trace_is_identical::<CircuitEviction>();
+}
+
+#[test]
+fn both_schemes_reject_buckets_with_fewer_than_two_slots() {
+    let params = OramParams {
+        num_blocks: 16,
+        block_size: BLOCK,
+        bucket_size: 1,
+        stash_capacity: 8,
+    };
+    let config = OramConfig::new(params).unwrap();
+    let path = Oram::<PathEviction, _>::seeded(config, |b, r| Ok(MemStorage::new(b, r)), 1);
+    let circuit = Oram::<CircuitEviction, _>::seeded(config, |b, r| Ok(MemStorage::new(b, r)), 1);
+    assert!(matches!(path, Err(OramError::Config(_))));
+    assert!(matches!(circuit, Err(OramError::Config(_))));
 }

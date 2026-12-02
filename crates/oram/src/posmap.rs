@@ -20,7 +20,8 @@ use crate::storage::MemStorage;
 pub const PACK: u64 = 64;
 
 /// Bytes per block of a recursive position map.
-const PACK_BYTES: usize = 4 * 64;
+#[expect(clippy::cast_possible_truncation, reason = "PACK is 64")]
+const PACK_BYTES: usize = 4 * PACK as usize;
 
 /// Block id to leaf.
 pub enum PositionMap<E: Eviction> {
