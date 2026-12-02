@@ -26,6 +26,9 @@ use crate::claims::{Claims, ConfidentialSpace, Container, Nonces, Submods, Tdx};
 use crate::error::AttestError;
 use crate::{Attester, GOOGLE_ISSUER};
 
+/// How long simulated certificates are valid.
+const YEAR: Duration = Duration::from_hours(365 * 24);
+
 /// Claims a test can change from the defaults (a production-looking Confidential Space token).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClaimOverrides {
@@ -41,8 +44,6 @@ pub struct ClaimOverrides {
     pub support_attributes: Option<Vec<String>>,
     /// `iss`.
     pub issuer: Option<String>,
-    /// `iat` and `nbf`, seconds since the epoch; the token lives one hour from it.
-    pub issued_at: Option<u64>,
     /// `tdx.gcp_attester_tcb_status` on TDX tokens (default `UpToDate`).
     pub tdx_tcb_status: Option<String>,
 }
@@ -92,6 +93,7 @@ fn certificate(
     key: &PrivateKey,
     signer: &PrivateKey,
     serial: u8,
+    lifetime: Duration,
 ) -> Result<Certificate, AttestError> {
     let name = |n: &str| Name::from_str(n).map_err(|e| attester_error("name", e));
     let profile = Profile {
@@ -99,8 +101,7 @@ fn certificate(
         subject: name(subject)?,
         ca,
     };
-    let validity = Validity::from_now(Duration::from_hours(365 * 24))
-        .map_err(|e| attester_error("validity", e))?;
+    let validity = Validity::from_now(lifetime).map_err(|e| attester_error("validity", e))?;
     let spki = SubjectPublicKeyInfoOwned::from_key(&key.to_public_key())
         .map_err(|e| attester_error("spki", e))?;
     let serial = SerialNumber::new(&[serial]).map_err(|e| attester_error("serial", e))?;
@@ -142,6 +143,7 @@ impl Simulated {
             &root_key,
             &root_key,
             1,
+            YEAR,
         )?;
         let intermediate = certificate(
             "CN=OblivTEE Test Intermediate",
@@ -150,6 +152,7 @@ impl Simulated {
             &intermediate_key,
             &root_key,
             2,
+            YEAR,
         )?;
         let leaf = certificate(
             "CN=OblivTEE Test Signer",
@@ -158,6 +161,7 @@ impl Simulated {
             &leaf_key,
             &intermediate_key,
             3,
+            YEAR,
         )?;
         let der = |c: &Certificate| {
             c.to_der()
@@ -218,7 +222,7 @@ impl Simulated {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let issued = o.issued_at.unwrap_or(now);
+        let issued = now;
         let hwmodel = o.hwmodel.clone().unwrap_or_else(|| self.hwmodel.clone());
         let tdx = (hwmodel == "GCP_INTEL_TDX").then(|| Tdx {
             gcp_attester_tcb_status: o
@@ -270,5 +274,165 @@ impl Attester for Simulated {
         let claims = serde_json::to_value(self.claims(audience, nonces))
             .map_err(|e| attester_error("claims", e))?;
         Ok(self.sign_raw(&Self::header_with(&self.chain), &claims))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, SystemTime};
+
+    use super::*;
+    use crate::{Binding, Policy, verify};
+
+    /// One certificate of a hand-built chain: its issuer name, whether it is a CA, and how long it is valid.
+    struct Spec {
+        issuer: &'static str,
+        ca: bool,
+        lifetime: Duration,
+    }
+
+    const OK: Duration = YEAR;
+
+    /// Builds root, intermediate and leaf from `specs`, each signed by the next, and verifies a token signed by the
+    /// leaf at `at` with no clock skew.
+    fn verify_chain(
+        specs: [Spec; 3],
+        at: SystemTime,
+    ) -> Result<crate::VerifiedClaims, AttestError> {
+        let [root_spec, intermediate_spec, leaf_spec] = specs;
+        let (root_key, intermediate_key, leaf_key) =
+            (new_key().unwrap(), new_key().unwrap(), new_key().unwrap());
+        let root = certificate(
+            "CN=Root",
+            root_spec.issuer,
+            root_spec.ca,
+            &root_key,
+            &root_key,
+            1,
+            root_spec.lifetime,
+        )
+        .unwrap();
+        let intermediate = certificate(
+            "CN=Intermediate",
+            intermediate_spec.issuer,
+            intermediate_spec.ca,
+            &intermediate_key,
+            &root_key,
+            2,
+            intermediate_spec.lifetime,
+        )
+        .unwrap();
+        let leaf = certificate(
+            "CN=Leaf",
+            leaf_spec.issuer,
+            leaf_spec.ca,
+            &leaf_key,
+            &intermediate_key,
+            3,
+            leaf_spec.lifetime,
+        )
+        .unwrap();
+        let attester = Simulated {
+            chain: [
+                leaf.to_der().unwrap(),
+                intermediate.to_der().unwrap(),
+                root.to_der().unwrap(),
+            ],
+            leaf_key: SigningKey::new(leaf_key),
+            image_digest: "sha256:1".to_owned(),
+            hwmodel: "GCP_INTEL_TDX".to_owned(),
+            overrides: ClaimOverrides::default(),
+        };
+        let binding = Binding::new([1; 32], b"key");
+        let token = attester.token("aud", &binding.nonces()).unwrap();
+        let policy = Policy {
+            root_der: attester.root_der().to_vec(),
+            issuer: GOOGLE_ISSUER.to_owned(),
+            audience: "aud".to_owned(),
+            hardware: vec!["GCP_INTEL_TDX".to_owned()],
+            image_digests: vec!["sha256:1".to_owned()],
+            require_stable: true,
+            clock_skew: Duration::ZERO,
+        };
+        verify(&token, &policy, &binding, at)
+    }
+
+    fn honest() -> [Spec; 3] {
+        [
+            Spec {
+                issuer: "CN=Root",
+                ca: true,
+                lifetime: OK,
+            },
+            Spec {
+                issuer: "CN=Root",
+                ca: true,
+                lifetime: OK,
+            },
+            Spec {
+                issuer: "CN=Intermediate",
+                ca: false,
+                lifetime: OK,
+            },
+        ]
+    }
+
+    #[test]
+    fn a_hand_built_honest_chain_verifies() {
+        assert!(verify_chain(honest(), SystemTime::now()).is_ok());
+    }
+
+    /// An intermediate that the root really signed but that names another issuer: only the name check refuses it.
+    #[test]
+    fn an_intermediate_naming_the_wrong_issuer_is_refused() {
+        let [root, _, leaf] = honest();
+        let wrong = Spec {
+            issuer: "CN=Not The Root",
+            ca: true,
+            lifetime: OK,
+        };
+        assert_eq!(
+            verify_chain([root, wrong, leaf], SystemTime::now()),
+            Err(AttestError::Chain("intermediate"))
+        );
+    }
+
+    #[test]
+    fn a_root_that_is_not_a_ca_is_refused() {
+        let [_, intermediate, leaf] = honest();
+        let root = Spec {
+            issuer: "CN=Root",
+            ca: false,
+            lifetime: OK,
+        };
+        assert_eq!(
+            verify_chain([root, intermediate, leaf], SystemTime::now()),
+            Err(AttestError::Chain("CA constraints"))
+        );
+    }
+
+    #[test]
+    fn an_expired_intermediate_or_root_is_refused() {
+        let later = SystemTime::now() + Duration::from_hours(2);
+        let [root, _, leaf] = honest();
+        let short = Spec {
+            issuer: "CN=Root",
+            ca: true,
+            lifetime: Duration::from_hours(1),
+        };
+        assert_eq!(
+            verify_chain([root, short, leaf], later),
+            Err(AttestError::CertificateTime("intermediate"))
+        );
+        let [_, intermediate, leaf] = honest();
+        let short = Spec {
+            issuer: "CN=Root",
+            ca: true,
+            lifetime: Duration::from_hours(1),
+        };
+        assert_eq!(
+            verify_chain([short, intermediate, leaf], later),
+            Err(AttestError::CertificateTime("root"))
+        );
     }
 }

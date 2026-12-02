@@ -5,7 +5,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use der::asn1::ObjectIdentifier;
 use der::{Decode, Encode};
 use rsa::PublicKey;
 use rsa::pkcs1v15::{Signature, VerifyingKey};
@@ -19,9 +18,6 @@ use x509_cert::ext::pkix::BasicConstraints;
 use crate::binding::Binding;
 use crate::claims::Claims;
 use crate::error::AttestError;
-
-/// sha256WithRSAEncryption.
-const SHA256_WITH_RSA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.11");
 
 /// What a token must say to be accepted.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,15 +76,14 @@ fn rsa_verify(key: &VerifyingKey<Sha256>, message: &[u8], signature: &[u8]) -> b
     Signature::try_from(signature).is_ok_and(|sig| key.verify(message, &sig).is_ok())
 }
 
-/// Checks that `signer` issued `cert`: names match, sha256WithRSA, and the signature verifies.
+/// Checks that `signer` issued `cert`: the names match and the signature verifies as RSA PKCS#1 v1.5 over SHA-256,
+/// which itself refuses any other signature algorithm.
 fn issued_by(
     cert: &Certificate,
     signer: &Certificate,
     link: &'static str,
 ) -> Result<(), AttestError> {
-    if cert.tbs_certificate().issuer() != signer.tbs_certificate().subject()
-        || cert.signature_algorithm().oid != SHA256_WITH_RSA
-    {
+    if cert.tbs_certificate().issuer() != signer.tbs_certificate().subject() {
         return Err(AttestError::Chain(link));
     }
     let tbs = cert
@@ -139,7 +134,7 @@ fn require(claim: &'static str, ok: bool, found: impl Into<String>) -> Result<()
 /// Checks the token's times and every claim the policy fixes.
 fn check_claims(claims: &Claims, policy: &Policy, now: SystemTime) -> Result<(), AttestError> {
     let (now_s, skew) = (seconds(now), policy.clock_skew.as_secs());
-    if claims.nbf > now_s + skew || now_s >= claims.exp + skew {
+    if claims.nbf > now_s.saturating_add(skew) || now_s >= claims.exp.saturating_add(skew) {
         return Err(AttestError::TokenTime);
     }
     require("iss", claims.iss == policy.issuer, &claims.iss)?;

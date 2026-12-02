@@ -101,7 +101,7 @@ fn chains_that_do_not_lead_to_the_pinned_root_are_refused() {
         ),
         Err(AttestError::UntrustedRoot)
     );
-    let [leaf, intermediate, root] = HONEST.chain().clone();
+    let [leaf, _, root] = HONEST.chain().clone();
     let short = HONEST.sign_raw(
         &Simulated::header_with(&[leaf.clone(), root.clone()]),
         &claims,
@@ -121,7 +121,6 @@ fn chains_that_do_not_lead_to_the_pinned_root_are_refused() {
         check(&leaf_as_ca),
         Err(AttestError::Chain("CA constraints"))
     );
-    let _ = intermediate;
 }
 
 #[test]
@@ -139,34 +138,6 @@ fn only_rs256_is_accepted() {
         check("not-a-token"),
         Err(AttestError::Malformed(_))
     ));
-}
-
-#[test]
-fn expired_and_future_tokens_and_certificates_are_refused() {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    let expired = ClaimOverrides {
-        issued_at: Some(now - 2 * 3600),
-        ..ClaimOverrides::default()
-    };
-    assert_eq!(with(expired), Err(AttestError::TokenTime));
-    let future = ClaimOverrides {
-        issued_at: Some(now + 3600),
-        ..ClaimOverrides::default()
-    };
-    assert_eq!(with(future), Err(AttestError::TokenTime));
-    let much_later = SystemTime::now() + Duration::from_hours(2 * 365 * 24);
-    assert_eq!(
-        verify(
-            &token_from(&HONEST, &binding()),
-            &policy(HONEST.root_der()),
-            &binding(),
-            much_later
-        ),
-        Err(AttestError::CertificateTime("leaf"))
-    );
 }
 
 #[test]
@@ -291,15 +262,22 @@ fn a_real_confidential_space_token_verifies_and_a_tampered_copy_does_not() {
         verified.claims.tdx.unwrap().gcp_attester_tcb_status,
         "UpToDate"
     );
+    // Flip one character in the middle of the payload: the token still parses, and only the RS256 signature can
+    // refuse it.
     let mut tampered = token.to_owned();
-    let flip = tampered.len() / 2;
+    let mut sections = token.split('.');
+    let header_len = sections.next().unwrap().len();
+    let flip = header_len + 1 + sections.next().unwrap().len() / 2;
     let replacement = if &tampered[flip..=flip] == "A" {
         "B"
     } else {
         "A"
     };
     tampered.replace_range(flip..=flip, replacement);
-    assert!(verify(&tampered, &real_policy, &binding, issued).is_err());
+    assert_eq!(
+        verify(&tampered, &real_policy, &binding, issued),
+        Err(AttestError::Signature)
+    );
     assert_eq!(
         verify(
             token,
@@ -309,4 +287,116 @@ fn a_real_confidential_space_token_verifies_and_a_tampered_copy_does_not() {
         ),
         Err(AttestError::TokenTime)
     );
+}
+
+fn validity(der: &[u8]) -> (SystemTime, SystemTime) {
+    use der::Decode;
+    let cert = x509_cert::Certificate::from_der(der).unwrap();
+    let validity = cert.tbs_certificate().validity();
+    (
+        validity.not_before.to_system_time(),
+        validity.not_after.to_system_time(),
+    )
+}
+
+/// Signs a token whose own window starts 30 s before `at`, so only the certificates' window can refuse it at `at`.
+fn token_valid_at(attester: &Simulated, at: SystemTime) -> String {
+    let mut claims = serde_json::to_value(attester.claims(AUDIENCE, &binding().nonces())).unwrap();
+    let issued = at.duration_since(UNIX_EPOCH).unwrap().as_secs() - 30;
+    claims["iat"] = issued.into();
+    claims["nbf"] = issued.into();
+    claims["exp"] = (issued + 3600).into();
+    attester.sign_raw(&Simulated::header_with(attester.chain()), &claims)
+}
+
+#[test]
+fn certificate_validity_is_enforced_exactly_at_the_skew_boundary() {
+    let attester = Simulated::new(DIGEST, TDX).unwrap();
+    let windows: Vec<_> = attester.chain().iter().map(|der| validity(der)).collect();
+    let not_before = windows.iter().map(|w| w.0).max().unwrap();
+    let not_after = windows.iter().map(|w| w.1).min().unwrap();
+    let skew = policy(attester.root_der()).clock_skew;
+    let second = Duration::from_secs(1);
+    for (at, accepted) in [
+        (not_before - skew, true),
+        (not_before - skew - second, false),
+        (not_after + skew, true),
+        (not_after + skew + second, false),
+    ] {
+        let result = verify(
+            &token_valid_at(&attester, at),
+            &policy(attester.root_der()),
+            &binding(),
+            at,
+        );
+        if accepted {
+            assert!(result.is_ok(), "{at:?}: {result:?}");
+        } else {
+            assert!(
+                matches!(result, Err(AttestError::CertificateTime(_))),
+                "{at:?}: {result:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn token_times_are_enforced_exactly_at_the_skew_boundary() {
+    let skew = policy(HONEST.root_der()).clock_skew.as_secs();
+    let now_s = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let token = |nbf: u64, exp: u64| {
+        let mut claims =
+            serde_json::to_value(HONEST.claims(AUDIENCE, &binding().nonces())).unwrap();
+        claims["iat"] = nbf.into();
+        claims["nbf"] = nbf.into();
+        claims["exp"] = exp.into();
+        HONEST.sign_raw(&Simulated::header_with(HONEST.chain()), &claims)
+    };
+    let at = UNIX_EPOCH + Duration::from_secs(now_s);
+    let check_at = |t: &str| verify(t, &policy(HONEST.root_der()), &binding(), at);
+    assert!(check_at(&token(now_s + skew, now_s + 3600)).is_ok());
+    assert_eq!(
+        check_at(&token(now_s + skew + 1, now_s + 3600)),
+        Err(AttestError::TokenTime)
+    );
+    assert!(check_at(&token(now_s - 3600, now_s - skew + 1)).is_ok());
+    assert_eq!(
+        check_at(&token(now_s - 3600, now_s - skew)),
+        Err(AttestError::TokenTime)
+    );
+}
+
+#[test]
+fn an_attackers_leaf_under_the_honest_intermediate_is_refused() {
+    // OTHER's leaf names the same intermediate subject, so only the leaf signature check can refuse it; the token
+    // is signed with OTHER's leaf key, so the JWT signature itself is valid.
+    let [_, intermediate, root] = HONEST.chain().clone();
+    let [attacker_leaf, _, _] = OTHER.chain().clone();
+    let claims = serde_json::to_value(OTHER.claims(AUDIENCE, &binding().nonces())).unwrap();
+    let token = OTHER.sign_raw(
+        &Simulated::header_with(&[attacker_leaf, intermediate, root]),
+        &claims,
+    );
+    assert_eq!(check(&token), Err(AttestError::Chain("leaf")));
+}
+
+#[test]
+fn a_tdx_token_without_its_tcb_status_is_refused() {
+    let mut claims = serde_json::to_value(HONEST.claims(AUDIENCE, &binding().nonces())).unwrap();
+    claims.as_object_mut().unwrap().remove("tdx");
+    let token = HONEST.sign_raw(&Simulated::header_with(HONEST.chain()), &claims);
+    assert!(claim("tdx.gcp_attester_tcb_status")(
+        &check(&token).unwrap_err()
+    ));
+}
+
+#[test]
+fn a_single_string_nonce_cannot_satisfy_both_bindings() {
+    let mut claims = serde_json::to_value(HONEST.claims(AUDIENCE, &binding().nonces())).unwrap();
+    claims["eat_nonce"] = binding().nonces()[0].clone().into();
+    let token = HONEST.sign_raw(&Simulated::header_with(HONEST.chain()), &claims);
+    assert_eq!(check(&token), Err(AttestError::KeyBinding));
 }

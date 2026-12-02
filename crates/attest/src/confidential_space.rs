@@ -1,6 +1,7 @@
 //! The real attester: asks the Confidential Space launcher for a PKI token over its local Unix socket
 //! (`POST /v1/token` on `/run/container_launcher/teeserver.sock`, see `docs/attestation.md`). Standard library only:
-//! one HTTP/1.1 request with `Connection: close`, reading a `Content-Length` or chunked reply.
+//! one HTTP/1.1 request with `Connection: close`, reading the reply to the end of the stream, plain or chunked, with
+//! read and write timeouts so a stalled launcher cannot block a caller forever.
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
@@ -13,6 +14,9 @@ use crate::error::AttestError;
 
 /// The launcher's socket inside a Confidential Space VM.
 pub const LAUNCHER_SOCKET: &str = "/run/container_launcher/teeserver.sock";
+
+/// How long one read or write to the launcher may block.
+const IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Requests PKI tokens from the Confidential Space launcher.
 #[derive(Clone, Debug)]
@@ -114,6 +118,10 @@ impl Attester for ConfidentialSpace {
         .map_err(|e| failed("encoding the request", e))?;
         let mut stream = UnixStream::connect(&self.socket)
             .map_err(|e| failed("connecting to the launcher", e))?;
+        stream
+            .set_read_timeout(Some(IO_TIMEOUT))
+            .and_then(|()| stream.set_write_timeout(Some(IO_TIMEOUT)))
+            .map_err(|e| failed("setting timeouts", e))?;
         let head = format!(
             "POST /v1/token HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
@@ -127,17 +135,17 @@ impl Attester for ConfidentialSpace {
             .read_to_end(&mut raw)
             .map_err(|e| failed("reading", e))?;
         let (status, reply) = parse_response(&raw)?;
-        let token = String::from_utf8(reply)
-            .map_err(|e| failed("token", e))?
-            .trim()
-            .to_owned();
         if status != 200 {
+            let detail = String::from_utf8_lossy(&reply);
             return Err(failed(
                 "the launcher refused",
-                format!("HTTP {status}: {token}"),
+                format!("HTTP {status}: {}", detail.trim()),
             ));
         }
-        Ok(token)
+        Ok(String::from_utf8(reply)
+            .map_err(|e| failed("token", e))?
+            .trim()
+            .to_owned())
     }
 }
 
@@ -156,10 +164,26 @@ mod tests {
         let listener = UnixListener::bind(&path).unwrap();
         let handle = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            let mut request = vec![0u8; 4096];
-            let n = stream.read(&mut request).unwrap();
+            // Read the whole request (headers, then Content-Length bytes) before replying: closing with request bytes
+            // still unread makes the kernel reset the connection, which the client would see as a read error.
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 4096];
+            loop {
+                let n = stream.read(&mut buffer).unwrap();
+                request.extend_from_slice(&buffer[..n]);
+                let text = String::from_utf8_lossy(&request);
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let length: usize = text
+                        .lines()
+                        .find_map(|line| line.strip_prefix("Content-Length: "))
+                        .map_or(0, |value| value.trim().parse().unwrap());
+                    if request.len() >= end + 4 + length {
+                        break;
+                    }
+                }
+                assert!(n > 0, "the client closed before sending a whole request");
+            }
             stream.write_all(reply).unwrap();
-            request.truncate(n);
             request
         });
         (path, handle)
