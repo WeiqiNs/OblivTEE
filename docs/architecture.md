@@ -140,13 +140,19 @@ ORAM up to 1.5×; Circuit ORAM gains from about 16,000 records with 4 KiB blocks
 65,000. Never-written map entries yield a fresh random leaf, so a record's first access reads a random path like every
 other (tested).
 
-![Linear against recursive position map](../figures/position_map.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../figures/position_map-dark.svg">
+  <img alt="Linear against recursive position map" src="../figures/position_map.svg">
+</picture>
 
 **Where the time goes.** At a million records about 90% of Path ORAM's time is in-VM oblivious work (its three oblivious
 sorts); Circuit ORAM spends far less there and, touching three paths per access, moves about 2.3 times the bytes, so
 storage I/O becomes about half its time with 4 KiB blocks. On a real cloud disk that share grows.
 
-![Storage I/O against in-VM work](../figures/breakdown.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../figures/breakdown-dark.svg">
+  <img alt="Storage I/O against in-VM work" src="../figures/breakdown.svg">
+</picture>
 
 **Stash.** Peak stash occupancy over the 2,000 accesses of each benchmark run: Circuit ORAM 0 at its default 3 slots
 per bucket, Path ORAM 3 to 10 with 4 slots per bucket. Only the runs with 1,024 and 4,096 records touch a large share
