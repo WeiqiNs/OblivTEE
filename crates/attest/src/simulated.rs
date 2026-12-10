@@ -294,10 +294,11 @@ mod tests {
     const OK: Duration = YEAR;
 
     /// Builds root, intermediate and leaf from `specs`, each signed by the next, and verifies a token signed by the
-    /// leaf at `at` with no clock skew.
+    /// leaf `after` the chain was built, with no clock skew. The clock is read once the certificates exist, so their
+    /// whole-second `notBefore` never lies after it.
     fn verify_chain(
         specs: [Spec; 3],
-        at: SystemTime,
+        after: Duration,
     ) -> Result<crate::VerifiedClaims, AttestError> {
         let [root_spec, intermediate_spec, leaf_spec] = specs;
         let (root_key, intermediate_key, leaf_key) =
@@ -354,7 +355,7 @@ mod tests {
             require_stable: true,
             clock_skew: Duration::ZERO,
         };
-        verify(&token, &policy, &binding, at)
+        verify(&token, &policy, &binding, SystemTime::now() + after)
     }
 
     fn honest() -> [Spec; 3] {
@@ -379,7 +380,7 @@ mod tests {
 
     #[test]
     fn a_hand_built_honest_chain_verifies() {
-        assert!(verify_chain(honest(), SystemTime::now()).is_ok());
+        assert!(verify_chain(honest(), Duration::ZERO).is_ok());
     }
 
     /// An intermediate that the root really signed but that names another issuer: only the name check refuses it.
@@ -392,7 +393,7 @@ mod tests {
             lifetime: OK,
         };
         assert_eq!(
-            verify_chain([root, wrong, leaf], SystemTime::now()),
+            verify_chain([root, wrong, leaf], Duration::ZERO),
             Err(AttestError::Chain("intermediate"))
         );
     }
@@ -406,14 +407,14 @@ mod tests {
             lifetime: OK,
         };
         assert_eq!(
-            verify_chain([root, intermediate, leaf], SystemTime::now()),
+            verify_chain([root, intermediate, leaf], Duration::ZERO),
             Err(AttestError::Chain("CA constraints"))
         );
     }
 
     #[test]
     fn an_expired_intermediate_or_root_is_refused() {
-        let later = SystemTime::now() + Duration::from_hours(2);
+        let later = Duration::from_hours(2);
         let [root, _, leaf] = honest();
         let short = Spec {
             issuer: "CN=Root",
