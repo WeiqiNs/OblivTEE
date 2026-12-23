@@ -38,7 +38,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Read a record and print it as hex.
+    /// Read a record and print it as text, up to its first zero byte.
     Read {
         /// The record id.
         id: u64,
