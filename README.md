@@ -41,7 +41,7 @@ flowchart LR
 
 20,000 Zipf-distributed queries over 1,024 records; mean of three seeds. The attacker knows the popularity order, so
 always naming the top record scores 13% without a trace. Both schemes take the path leaf it reads from the same
-position map, so they score the same; the in-VM trace tests cover the evictions.
+position map, hence identical scores; the in-VM trace tests cover the evictions.
 
 ## What it costs
 
