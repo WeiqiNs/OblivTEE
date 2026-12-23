@@ -6,8 +6,8 @@ use std::time::Instant;
 
 use oram::cipher::BucketCipher;
 use oram::{
-    BlockId, BucketIndex, Metrics, Op, OramConfig, OramError, OramParams, RecordStore, Result,
-    Storage,
+    BlockId, BucketIndex, Choice, Metrics, Op, OramConfig, OramError, OramParams, RecordStore,
+    Result, Storage,
 };
 use rand::SeedableRng;
 use rand::rngs::StdRng;
@@ -111,6 +111,15 @@ impl<S: Storage> RecordStore for EncryptedStore<S> {
         self.metrics.bytes_written += len;
         self.metrics.total_time += start.elapsed();
         Ok(previous)
+    }
+
+    fn access_select(&mut self, id: BlockId, is_write: Choice, data: &[u8]) -> Result<Vec<u8>> {
+        let op = if bool::from(is_write) {
+            Op::Write(data.to_vec())
+        } else {
+            Op::Read
+        };
+        self.access(id, op)
     }
 
     fn metrics(&self) -> Metrics {

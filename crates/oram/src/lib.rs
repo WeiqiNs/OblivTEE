@@ -25,6 +25,7 @@ pub use error::{OramError, Result};
 pub use metrics::Metrics;
 pub use path_oram::PathEviction;
 pub use storage::{Event, FileStorage, MemStorage, Row, Storage, TraceLog, Traced};
+pub use subtle::Choice;
 pub use tree::BucketIndex;
 
 /// Path ORAM over storage `S`.
@@ -44,6 +45,13 @@ pub trait RecordStore {
     /// The store's contract errors and failures.
     fn access(&mut self, id: BlockId, op: Op) -> Result<Vec<u8>>;
 
+    /// [`RecordStore::access`] with the operation as a mask: replaces the block with `data` (`block_size` bytes,
+    /// ignored for a read) when `is_write` is set. An oblivious store does not branch on `is_write`.
+    ///
+    /// # Errors
+    /// As [`RecordStore::access`].
+    fn access_select(&mut self, id: BlockId, is_write: Choice, data: &[u8]) -> Result<Vec<u8>>;
+
     /// The store's counters so far.
     fn metrics(&self) -> Metrics;
 }
@@ -55,6 +63,10 @@ impl<E: Eviction, S: Storage> RecordStore for Oram<E, S> {
 
     fn access(&mut self, id: BlockId, op: Op) -> Result<Vec<u8>> {
         Oram::access(self, id, op)
+    }
+
+    fn access_select(&mut self, id: BlockId, is_write: Choice, data: &[u8]) -> Result<Vec<u8>> {
+        Oram::access_select(self, id, is_write, data)
     }
 
     fn metrics(&self) -> Metrics {

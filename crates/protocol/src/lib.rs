@@ -14,7 +14,7 @@ use hpke::aead::ChaCha20Poly1305;
 use hpke::kdf::HkdfSha256;
 use hpke::kem::X25519HkdfSha256;
 use hpke::{Deserializable, Kem as _, OpModeR, OpModeS, Serializable};
-use oram::Op;
+use oram::{Choice, Op};
 use serde::{Deserialize, Serialize};
 
 type Kem = X25519HkdfSha256;
@@ -200,11 +200,15 @@ pub fn encode_request(id: u64, op: &Op, block_size: usize) -> Result<Vec<u8>, Pr
     Ok(out)
 }
 
-/// Decodes [`encode_request`]'s format.
+/// Decodes [`encode_request`]'s format into the id, whether it is a write, and the block. The operation stays a mask
+/// and a read's block is copied like a write's, so the server does not reveal which one it decoded.
 ///
 /// # Errors
 /// [`ProtocolError::Malformed`] for a wrong length or tag.
-pub fn decode_request(bytes: &[u8], block_size: usize) -> Result<(u64, Op), ProtocolError> {
+pub fn decode_request(
+    bytes: &[u8],
+    block_size: usize,
+) -> Result<(u64, Choice, Vec<u8>), ProtocolError> {
     if bytes.len() != 9 + block_size {
         return Err(ProtocolError::Malformed);
     }
@@ -215,11 +219,10 @@ pub fn decode_request(bytes: &[u8], block_size: usize) -> Result<(u64, Op), Prot
     let mut word = [0u8; 8];
     word.copy_from_slice(id);
     let id = u64::from_le_bytes(word);
-    match tag {
-        0 => Ok((id, Op::Read)),
-        1 => Ok((id, Op::Write(data.to_vec()))),
-        _ => Err(ProtocolError::Malformed),
+    if tag > 1 {
+        return Err(ProtocolError::Malformed);
     }
+    Ok((id, Choice::from(tag), data.to_vec()))
 }
 
 /// Encodes a reply: a status byte then `block_size` bytes (zeros on error), one size for success and failure.
@@ -255,16 +258,18 @@ pub fn decode_reply(bytes: &[u8], block_size: usize) -> Result<Vec<u8>, Protocol
 mod tests {
     use super::*;
 
+    fn decoded(request: &[u8]) -> (u64, bool, Vec<u8>) {
+        let (id, is_write, data) = decode_request(request, 4).unwrap();
+        (id, is_write.into(), data)
+    }
+
     #[test]
     fn a_sealed_request_and_its_reply_round_trip_and_only_the_server_can_open_it() {
         let server = ServerKey::generate();
         let request = encode_request(5, &Op::Write(vec![9; 4]), 4).unwrap();
         let (wire, client_key) = seal_request(&server.public_key(), &request).unwrap();
         let (opened, server_key) = open_request(&server, &wire).unwrap();
-        assert_eq!(
-            decode_request(&opened, 4).unwrap(),
-            (5, Op::Write(vec![9; 4]))
-        );
+        assert_eq!(decoded(&opened), (5, true, vec![9; 4]));
         let reply = server_key
             .seal(&encode_reply(Some(&[1, 2, 3, 4]), 4))
             .unwrap();
@@ -312,13 +317,19 @@ mod tests {
             Err(ProtocolError::Malformed)
         );
         assert_eq!(
-            decode_request(&encode_request(9, &Op::Read, 4).unwrap(), 4).unwrap(),
-            (9, Op::Read)
+            decoded(&encode_request(9, &Op::Read, 4).unwrap()),
+            (9, false, vec![0; 4])
         );
-        assert_eq!(decode_request(&[0; 12], 4), Err(ProtocolError::Malformed));
+        assert_eq!(
+            decode_request(&[0; 12], 4).err(),
+            Some(ProtocolError::Malformed)
+        );
         let mut bad_tag = encode_request(1, &Op::Read, 4).unwrap();
         bad_tag[0] = 2;
-        assert_eq!(decode_request(&bad_tag, 4), Err(ProtocolError::Malformed));
+        assert_eq!(
+            decode_request(&bad_tag, 4).err(),
+            Some(ProtocolError::Malformed)
+        );
     }
 
     #[test]
