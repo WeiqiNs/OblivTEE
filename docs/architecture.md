@@ -109,8 +109,9 @@ These override the sections above where they differ.
 7. **Nonces.** AES-256-GCM nonce = bucket index (32 bits) ‖ version (64 bits): unique by construction, no random
    nonce limit. The key is generated per instance and never persisted; `FileStorage` only creates a fresh file
    (truncating), so a store cannot be reopened with reset versions.
-8. **Requests are normalised.** `access(id, Op)` turns `Op` into (`is_write: Choice`, block) at entry, with an
-   all-zero block for reads, and returns the previous value; an id never written reads as all zeros (no `Option`).
+8. **Requests are normalised.** The server decodes a request straight into (`is_write: Choice`, block) and calls
+   `access_select`, so it never branches on the operation. `access(id, Op)` unpacks an `Op` into the same call, with
+   an all-zero block for reads. Both return the previous value; an id never written reads as all zeros (no `Option`).
    The wire format (`protocol`) pads every request to the same size.
 9. **Lazy initialisation.** No tree is built up front: version 0 means never written, and decodes as an all-dummy
    bucket without decryption (the version is public). `FileStorage` uses a sparse file. Every access still reads

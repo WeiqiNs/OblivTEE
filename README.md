@@ -6,10 +6,9 @@
 
 **A record store whose host learns neither what is stored nor which record each query touches.**
 
-Encryption hides contents and a confidential VM hides memory, but the cloud host still sees which disk rows and memory
-pages each query touches, and that is enough to recover the queries. OblivTEE keeps records in a **doubly oblivious
-ORAM** (Path ORAM and Circuit ORAM) inside an **attested Intel TDX confidential VM**, so the access pattern gives
-nothing away either.
+Encryption hides contents and a confidential VM hides memory, but the host still sees which disk rows and memory pages
+each query touches, enough to recover the queries. OblivTEE keeps records in a **doubly oblivious ORAM** (Path ORAM
+and Circuit ORAM) inside an **attested Intel TDX confidential VM**, so the access pattern gives nothing away either.
 
 ```mermaid
 flowchart LR
@@ -17,13 +16,13 @@ flowchart LR
     subgraph vm ["Confidential VM (Intel TDX)"]
         server["Server"] --> oram["Doubly oblivious ORAM"]
     end
-    disk[("Host disk")]
+    disk[("Untrusted storage")]
     client -- "verify attestation,<br/>then encrypted queries" --> server
     oram -- "sealed buckets,<br/>a random path per access" --> disk
 ```
 
-- **It stops the attack.** From the storage trace alone, a host identifies every query against encrypted records,
-  45% against a secret permutation, and 0.12% against ORAM, where chance is 0.10%.
+- **It stops the attack.** From the storage trace, a host identifies every query against encrypted records, 45%
+  against a secret permutation, and 0.12% against ORAM; random guessing gets 0.10%.
 - **It runs on real hardware.** The client verifies Google's TDX attestation (hardware, firmware level, exact image
   digest) before it sends a query.
 - **Its builds are verifiable.** The server image builds bit for bit reproducibly, and its Sigstore-logged provenance
@@ -40,9 +39,9 @@ flowchart LR
   <img alt="Queries the host identifies: 100% for encrypted fixed rows, 44.8% for a secret permutation, 0.12% for ORAM" src="figures/attack.svg">
 </picture>
 
-20,000 Zipf-distributed queries over 1,024 records, and the attacker knows the popularity order; mean of three seeds.
-The attacker reads each query's path leaf, which both schemes take from the same position map, so they score the same;
-the in-VM trace tests cover the evictions.
+20,000 Zipf-distributed queries over 1,024 records; mean of three seeds. The attacker knows the popularity order, so
+always naming the top record scores 13% without a trace. Both schemes take the path leaf it reads from the same
+position map, hence identical scores; the in-VM trace tests cover the evictions.
 
 ## What it costs
 
@@ -52,7 +51,7 @@ the in-VM trace tests cover the evictions.
 </picture>
 
 Circuit ORAM takes 48 µs to 0.96 ms per access and is 1.7 to 2.6 times as fast as Path ORAM at every size. On the TDX
-VM a verified query costs 107 ms at the median, about two round trips to a client 51 ms away. Full numbers are in
+VM a verified query costs 107 ms at the median, about two round trips to a client 51 ms away. Full numbers:
 [`docs/reproducing.md`](docs/reproducing.md).
 
 ## Quick start
@@ -68,7 +67,7 @@ fn main() -> Result<(), OramError> {
 }
 ```
 
-A server and client on one machine, with the simulated attester:
+A server (sealed buckets in memory) and client, with the simulated attester:
 
 ```sh
 cargo run --release -p server -- --listen 127.0.0.1:8080 --blocks 1024 --block-size 64

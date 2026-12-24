@@ -10,6 +10,7 @@ use std::time::Instant;
 
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
+use subtle::Choice;
 
 use crate::block::{BlockId, Slot};
 use crate::cipher::BucketCipher;
@@ -233,12 +234,26 @@ impl<E: Eviction, S: Storage> Oram<E, S> {
     }
 
     /// Reads block `id`, writing `op`'s bytes if it is a write, and returns the previous contents (all zeros for a
-    /// block never written).
+    /// block never written). Unpacking `op` branches on its kind; where that must stay hidden from the host, call
+    /// [`Oram::access_select`].
+    ///
+    /// # Errors
+    /// As [`Oram::access_select`].
+    pub fn access(&mut self, id: BlockId, op: Op) -> Result<Vec<u8>> {
+        let (is_write, data) = match op {
+            Op::Read => (Choice::from(0), vec![0; self.config.block_size()]),
+            Op::Write(data) => (Choice::from(1), data),
+        };
+        self.access_select(id, is_write, &data)
+    }
+
+    /// Reads block `id`, replaces it with `data` when `is_write` is set, and returns the previous contents. `data` is
+    /// `block_size` bytes either way (ignored for a read), so reads and writes run the same code on the same memory.
     ///
     /// # Errors
     /// Contract errors ([`OramError::IdOutOfRange`], [`OramError::WrongBlockSize`]) before any state changes;
     /// failures, which poison the store; [`OramError::Poisoned`] after a failure.
-    pub fn access(&mut self, id: BlockId, op: Op) -> Result<Vec<u8>> {
+    pub fn access_select(&mut self, id: BlockId, is_write: Choice, data: &[u8]) -> Result<Vec<u8>> {
         if self.poisoned {
             return Err(OramError::Poisoned);
         }
@@ -247,17 +262,13 @@ impl<E: Eviction, S: Storage> Oram<E, S> {
             return Err(OramError::IdOutOfRange { id, num_blocks });
         }
         let block_size = self.config.block_size();
-        let (is_write, data) = match op {
-            Op::Read => (subtle::Choice::from(0), vec![0; block_size]),
-            Op::Write(data) if data.len() == block_size => (subtle::Choice::from(1), data),
-            Op::Write(data) => {
-                return Err(OramError::WrongBlockSize {
-                    expected: block_size,
-                    got: data.len(),
-                });
-            }
-        };
-        self.guarded(id, |block| cmov_bytes(is_write, block, &data))
+        if data.len() != block_size {
+            return Err(OramError::WrongBlockSize {
+                expected: block_size,
+                got: data.len(),
+            });
+        }
+        self.guarded(id, |block| cmov_bytes(is_write, block, data))
     }
 
     /// Applies `update` to block `id` inside one access and returns its previous contents. `update` must touch the

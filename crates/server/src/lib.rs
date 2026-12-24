@@ -12,7 +12,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use oram::{Op, RecordStore};
+use oram::{Choice, RecordStore};
 use protocol::{AttestationResponse, ServerKey, decode_request, encode_reply, open_request};
 use serde::Deserialize;
 
@@ -56,16 +56,18 @@ impl AppState {
         let mut store = self.store.lock().ok()?;
         let valid = decode_request(plaintext, self.block_size)
             .ok()
-            .filter(|(id, _)| *id < store.num_blocks());
-        let (id, op) = valid.clone().unwrap_or((0, Op::Read));
-        let result = store.access(id, op);
+            .filter(|(id, ..)| *id < store.num_blocks());
+        let served = valid.is_some();
+        let (id, is_write, data) =
+            valid.unwrap_or_else(|| (0, Choice::from(0), vec![0; self.block_size]));
+        let result = store.access_select(id, is_write, &data);
         if let Err(error) = &result
             && error.is_failure()
             && !self.failed.swap(true, Ordering::Relaxed)
         {
             eprintln!("oblivtee-server: the store failed and refuses further queries: {error}");
         }
-        valid.and(result.ok())
+        result.ok().filter(|_| served)
     }
 }
 
@@ -119,7 +121,7 @@ pub fn router(state: Arc<AppState>) -> Router {
 #[cfg(test)]
 mod tests {
     use attest::Simulated;
-    use oram::{CircuitOram, Metrics};
+    use oram::{CircuitOram, Metrics, Op};
     use protocol::encode_request;
 
     use super::*;
@@ -160,6 +162,18 @@ mod tests {
         let (reply, malformed) = storage_cost(&state, &[7; 3]);
         assert_eq!(reply, None);
         assert_eq!(malformed, valid);
+    }
+
+    #[test]
+    fn a_read_ignores_the_block_it_carries() {
+        let state = state();
+        let write = encode_request(3, &Op::Write(vec![5; BLOCK]), BLOCK).unwrap();
+        assert_eq!(state.serve(&write), Some(vec![0; BLOCK]));
+        let mut read = write;
+        read[0] = 0;
+        read[9..].fill(7);
+        assert_eq!(state.serve(&read), Some(vec![5; BLOCK]));
+        assert_eq!(state.serve(&read), Some(vec![5; BLOCK]));
     }
 
     #[test]
